@@ -142,7 +142,7 @@ export async function sendWaitlistConfirmation(input: WaitlistInput): Promise<bo
           emailParagraph(`Hi ${input.firstName},`) +
           emailParagraph("Thanks for putting your company's name down. Here's what happens next.") +
           emailParagraph("In December you'll get an invitation to a live webinar on <strong>Wednesday 13 January</strong> (Zoom, 45 minutes, lunchtime), where I show the index on real data and open the five places. Applications open during the webinar and close on <strong>Friday 5 February</strong>, or the moment the fifth place is taken. The waitlist hears before anyone else.") +
-          emailParagraph("Until then: £5 / €6 per employee a month, half the standard price, locked for life. No trial, no free months.") +
+          emailParagraph("Founding companies get everything we offer at half the standard price, locked for life. We share the full terms at the webinar and on your call.") +
           emailParagraph("If you want to see the app before then, reply to this email. I read every one."),
         signature: true,
       }),

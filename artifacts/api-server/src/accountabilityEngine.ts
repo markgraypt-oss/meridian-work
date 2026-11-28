@@ -298,7 +298,9 @@ Return ONLY this JSON: {"title": string, "body": string}`;
     return null;
   }
   // Belt and braces: strip any em/en dashes the model sneaks in.
-  const clean = (s: string) => s.replace(/[– - ‒―]/g, ",").replace(/\s+,/g, ",");
+  // Dashes by code point only: a literal space in the class once turned every space into a comma.
+  const clean = (s: string) =>
+    s.replace(/\s*[\u2012-\u2015]\s*/g, ", ").replace(/\s+,/g, ",").replace(/,\s*,/g, ",");
   return { title: clean(result.data.title), body: clean(result.data.body) };
 }
 

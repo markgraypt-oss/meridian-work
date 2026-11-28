@@ -24,22 +24,95 @@ export interface WaitlistInput {
   staffBand?: StaffBand | null;
 }
 
-/** Insert or refresh the row. Returns whether this email was already on the list. */
-export async function saveWaitlistSignup(input: WaitlistInput): Promise<{ existing: boolean }> {
+/**
+ * Insert or refresh the row. Returns whether this email was already on the list.
+ * kind "application" (site version 2, from 13 Jan) also stamps appliedAt and
+ * source "application"; a waitlist sign-up never clears an earlier application.
+ */
+export async function saveWaitlistSignup(input: WaitlistInput, kind: "waitlist" | "application" = "waitlist"): Promise<{ existing: boolean; alreadyApplied: boolean }> {
   const email = input.email.toLowerCase();
-  const [found] = await db.select({ id: waitlistSignups.id }).from(waitlistSignups).where(sql`lower(${waitlistSignups.email}) = ${email}`);
+  const [found] = await db.select({ id: waitlistSignups.id, appliedAt: waitlistSignups.appliedAt }).from(waitlistSignups).where(sql`lower(${waitlistSignups.email}) = ${email}`);
+  const applied = kind === "application" ? { source: "application", appliedAt: new Date() } : {};
   if (found) {
     await db.update(waitlistSignups).set({
       firstName: input.firstName, lastName: input.lastName || null, company: input.company,
-      role: input.role || null, staffBand: input.staffBand || null,
+      role: input.role || null, staffBand: input.staffBand || null, ...applied,
     }).where(sql`${waitlistSignups.id} = ${found.id}`);
-    return { existing: true };
+    return { existing: true, alreadyApplied: !!found.appliedAt };
   }
   await db.insert(waitlistSignups).values({
     firstName: input.firstName, lastName: input.lastName || null, email, company: input.company,
-    role: input.role || null, staffBand: input.staffBand || null, source: "website",
+    role: input.role || null, staffBand: input.staffBand || null, source: "website", ...applied,
   });
-  return { existing: false };
+  return { existing: false, alreadyApplied: false };
+}
+
+/** Optional Resend segment for applicants; skipped if RESEND_APPLICATIONS_SEGMENT_ID isn't set. */
+export async function addToApplicationsSegment(email: string, firstName: string, lastName?: string | null): Promise<void> {
+  const segmentId = process.env.RESEND_APPLICATIONS_SEGMENT_ID;
+  if (!resend || !segmentId) return;
+  try {
+    const { error } = await resend.contacts.create({ email, firstName, lastName: lastName || undefined, unsubscribed: false, segments: [{ id: segmentId }] } as any);
+    if (error && !/already exists/i.test(String((error as any).message || ""))) console.error("[APPLICATION] Resend contact error:", error);
+  } catch (err) {
+    console.error("[APPLICATION] Resend contact error:", err);
+  }
+}
+
+export async function sendApplicationConfirmation(input: WaitlistInput): Promise<boolean> {
+  if (!resend) return false;
+  try {
+    const { error } = await resend.emails.send({
+      from: "MeridianWork <no-reply@meridian.work>",
+      to: input.email,
+      replyTo: TESTER_REPLY_TO,
+      subject: "Application received.",
+      html: renderBrandedEmail({
+        eyebrow: "The Founding Five",
+        heading: "Application received.",
+        preheader: "We'll call you within 48 hours.",
+        bodyHtml:
+          emailParagraph(`Hi ${input.firstName},`) +
+          emailParagraph(`Thanks for applying for a Founding Five place for ${input.company}. Here's what happens next.`) +
+          emailParagraph("I'll call you within 48 hours. On the call we go through the full terms and answer your questions. If you're a fit, your agreement follows, then onboarding from February 2027.") +
+          emailParagraph("Applications close on <strong>Friday 5 February at 5pm GMT</strong>, or sooner once all five places are taken.") +
+          emailParagraph("If there's a better time or number to reach you, reply to this email. I read every one."),
+        signature: true,
+      }),
+    });
+    if (error) { console.error("[APPLICATION] confirmation email error:", error); return false; }
+    return true;
+  } catch (err) {
+    console.error("[APPLICATION] confirmation email error:", err);
+    return false;
+  }
+}
+
+export async function sendApplicationAdminPing(input: WaitlistInput, alreadyApplied: boolean, likelyBot = false): Promise<void> {
+  if (!resend || process.env.TESTER_ADMIN_PING === "off") return;
+  try {
+    const name = [input.firstName, input.lastName].filter(Boolean).join(" ");
+    await resend.emails.send({
+      from: "MeridianWork <no-reply@meridian.work>",
+      to: ADMIN_EMAIL,
+      replyTo: input.email,
+      subject: `${likelyBot ? "Likely bot, blocked. " : ""}Application: ${input.company} (${name})${alreadyApplied ? " - applied again" : ""}`,
+      html: renderBrandedEmail({
+        eyebrow: "Internal",
+        heading: "Founding Five application",
+        bodyHtml:
+          emailParagraph(`<strong>${name}</strong> &lt;${input.email}&gt;`) +
+          emailParagraph(`${input.company}${input.role ? ` · ${input.role}` : ""}${input.staffBand ? ` · ${BAND_LABEL[input.staffBand]} staff` : ""}`) +
+          emailParagraph(likelyBot
+            ? "Blocked as a likely bot: random-letter details that don't match the email. Not saved and no email sent to this address. If this is a real person, add them by hand."
+            : alreadyApplied ? "Applied before; details refreshed." : "New application. They've been told you'll call within 48 hours.") +
+          emailParagraph(new Date().toLocaleString("en-GB", { timeZone: "Europe/London", timeZoneName: "short" })),
+        footerNote: "Reply goes to the applicant. Set TESTER_ADMIN_PING=off to stop these.",
+      }),
+    });
+  } catch (err) {
+    console.error("[APPLICATION] admin ping error:", err);
+  }
 }
 
 export async function addToWaitlistSegment(email: string, firstName: string, lastName?: string | null): Promise<void> {

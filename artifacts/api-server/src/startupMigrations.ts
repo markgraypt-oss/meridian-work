@@ -540,6 +540,8 @@ export const SELF_HEAL_DDL: string[] = [
      created_at timestamp DEFAULT now()
    )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS waitlist_signups_email_idx ON waitlist_signups (lower(email))`,
+  // Founding Five applications (site version 2, from 13 Jan 2027), 28 Nov 2026.
+  `ALTER TABLE waitlist_signups ADD COLUMN IF NOT EXISTS applied_at timestamp`,
   // Workforce Load Diagnostic, 12 Oct 2026.
   `CREATE TABLE IF NOT EXISTS load_diagnostic_responses (
      id serial PRIMARY KEY,

@@ -3245,7 +3245,8 @@ export const waitlistSignups = pgTable("waitlist_signups", {
   company: varchar("company").notNull(),
   role: varchar("role"),
   staffBand: varchar("staff_band"),   // 'under50' | '50-99' | '100-249' | '250plus'
-  source: varchar("source"),          // 'website'
+  source: varchar("source"),          // 'website' (waitlist) | 'application' (applied from 13 Jan)
+  appliedAt: timestamp("applied_at"), // set when they apply for a Founding Five place
   createdAt: timestamp("created_at").defaultNow(),
 });
 export type WaitlistSignup = typeof waitlistSignups.$inferSelect;

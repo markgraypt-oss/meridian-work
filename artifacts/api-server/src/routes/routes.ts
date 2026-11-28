@@ -6,7 +6,7 @@ import { parseDurationToSecondsServer, parseRestServer, perSetWorkSeconds, resol
 import { db, pool } from "../db";
 import { setupAuth, isAuthenticated, generateResetToken, hashToken, sendUserInviteEmail, sendUserInviteEmailsBatch, INVITE_LINK_DAYS, sendPasswordResetEmail, sendTesterWelcomeEmail, sendTesterSignupNotification, addTesterToAudience, TESTFLIGHT_URL, PLAY_TESTING_URL, sendSupportMessageToAdmin } from "../replitAuth";
 import { QUESTIONS as LD_QUESTIONS, INTRO_COPY as LD_INTRO, CARD_COPY as LD_CARD, getStatus as ldGetStatus, validate as ldValidate, saveAnswers as ldSave, personalLine as ldPersonalLine, aggregateForCompany as ldAggregate, periodKeyFor as ldPeriodKey } from "../loadDiagnostic";
-import { saveWaitlistSignup, addToWaitlistSegment, sendWaitlistConfirmation, sendWaitlistAdminPing, countWaitlist, STAFF_BANDS, type StaffBand } from "../waitlist";
+import { saveWaitlistSignup, addToWaitlistSegment, sendWaitlistConfirmation, sendWaitlistAdminPing, countWaitlist, addToApplicationsSegment, sendApplicationConfirmation, sendApplicationAdminPing, STAFF_BANDS, type StaffBand } from "../waitlist";
 import { looksLikeBotSignup } from "../signupBotCheck";
 import { getDuePrompt, recordPromptEvent, validateAnswers, wantsReview, emailMarkAboutAnswer, listTesterFeedback, runTesterPromptSweep, isTesterUser, type PromptKey } from "../testerPrompts";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
@@ -2831,6 +2831,45 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("[WAITLIST] sign-up error:", error);
       return res.status(500).json({ ok: false, message: "Something went wrong on my side. Email me and I'll add you by hand." });
+    }
+  });
+
+  // Founding Five application (new site, "applications open" version from 13 Jan 2027).
+  // Same fields as the waitlist; saved on the same row (source 'application', applied_at set),
+  // with its own confirmation ("We'll call you within 48 hours") and admin ping.
+  app.post('/api/public/founding-five-application', testerSignupLimit, async (req: any, res) => {
+    try {
+      const body = req.body || {};
+      if (String(body.website || "").trim()) return res.status(200).json({ ok: true }); // honeypot
+
+      const firstName = String(body.firstName || "").trim().slice(0, 60);
+      const lastName = String(body.lastName || "").trim().slice(0, 60) || null;
+      const email = String(body.email || "").trim().toLowerCase();
+      const company = String(body.company || "").trim().slice(0, 120);
+      const role = String(body.role || "").trim().slice(0, 80) || null;
+      const staffBandRaw = String(body.staffBand || "").trim();
+      const staffBand = (STAFF_BANDS as readonly string[]).includes(staffBandRaw) ? (staffBandRaw as StaffBand) : null;
+
+      if (!firstName) return res.status(400).json({ ok: false, message: "First name is required" });
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ ok: false, message: "That email doesn't look right" });
+      if (!company) return res.status(400).json({ ok: false, message: "Company name is required" });
+
+      const input = { firstName, lastName, email, company, role, staffBand };
+
+      if (looksLikeBotSignup({ names: [firstName, lastName], extra: [company, role], email })) {
+        console.warn(`[APPLICATION] Likely bot blocked: "${firstName} ${lastName || ""}" <${email}>`);
+        sendApplicationAdminPing(input, false, true).catch(() => {});
+        return res.status(201).json({ ok: true, emailSent: true });
+      }
+
+      const { existing, alreadyApplied } = await saveWaitlistSignup(input, "application");
+      const emailSent = await sendApplicationConfirmation(input);
+      addToApplicationsSegment(email, firstName, lastName).catch(() => {});
+      sendApplicationAdminPing(input, alreadyApplied).catch(() => {});
+      return res.status(existing ? 200 : 201).json({ ok: true, emailSent });
+    } catch (error) {
+      console.error("[APPLICATION] error:", error);
+      return res.status(500).json({ ok: false, message: "Something went wrong on our side. Email support@meridian.work and we'll add you by hand." });
     }
   });
 

@@ -2406,19 +2406,11 @@ const LAB_LIFE_STAGE_TOPICS: LifeStageTopic[] = [
         title: "Getting Clear on What You Want",
         description: "Before the how, the what and the why - a short, honest look at where you are and where you want to go.",
         lessons: [
+          "What It Costs to Ignore Your Health",
           "How Are You, Really?",
           "What You Want From Your Health",
           "Understanding Your Own Patterns",
           "Setting a Goal That Fits Your Life",
-        ],
-      },
-      {
-        title: "Getting the Most From Your AI Coach",
-        description: "How to use your coach so it actually works for you.",
-        lessons: [
-          "What Your Coach Can Do",
-          "How to Talk to Your Coach",
-          "Turning a Conversation Into a Plan",
         ],
       },
     ],
@@ -2558,7 +2550,6 @@ const LAB_LIFE_STAGE_TOPIC_COVERS: Record<string, string> = {
 
 const LAB_LIFE_STAGE_PATH_COVERS: Record<string, string> = {
   "start-here::Getting Clear on What You Want": "https://cms-toolkit-artifacts.artlist.io/content/-t-e-x-t_-t-o_-i-m-a-g-e-v1/media__1/image-37894a09-3b7e-4e10-abfc-43aa64c52c34.png?Expires=2101056232&Key-Pair-Id=K2ZDLYDZI2R1DF&Signature=kuFpU7wPJlG3WMzAxk8tM43aeeWxvW4uStKsyUlG8uzpE~RveSab5DVwpnoktO-xiDzrRmz~WaXysyMlcekLop5qcSaLhEA0wenTEZ3Sn0VS8LdsCwWBsfixfUlmNtHmFzm0PegmWUgW8xLJ5iKXJLwrjzV7ojlGM-xb5N67HDZG2VgSoiGwg7MdJnYGPebpLBvxLBaCA4ykpph9gGfr1WRmpkUJ0azcLSiHg3LVgqPyA~RHks8m-bwKiJx0w1iBAls38ztyIoRumFqrR2BsyE2gjSB-E8iZXiCImciCAQgdurHPDdXW-40dqh0YrR~e9f9YznpblrGUNY16f5l7bA__",
-  "start-here::Getting the Most From Your AI Coach": "https://cms-toolkit-artifacts.artlist.io/content/-t-e-x-t_-t-o_-i-m-a-g-e-v1/media__1/image-5991f388-7aae-42eb-b266-e05e1a397a8d.png?Expires=2101056243&Key-Pair-Id=K2ZDLYDZI2R1DF&Signature=uHG39sBZpD1fBl~utcFN5LAltAkVib90mau3r1xY3QrwwdZCMOuG0PFdzCVUSPkyMNtd8ljJgMYVlNbHzTpkyzYLGyOvDqThz2UlsFrmDbt2DJmWNylVa0oux7MXIZgZy7LcQjC~UL2rO1Mi3wvRDQz6S~8J8StHeEtiB5mudoyrOLJ-8LZd2bw-yAz7Z9bidVjyPn01To8irPEJdy9mcO-k7iWtR2O36E4Zqo-XW1ZpJp~3A4dt0xLxLiiFzsYWZTuVQsvBmzRc274LIVRMTMmbtQCQlxpCPNcXJsjlfEQroZnNhZK~xC8ZOrzCY3kKGsCYF-koHdWHK9efgzhYJA__",
   "for-men::Men's Heart Health": "https://cms-toolkit-artifacts.artlist.io/content/-t-e-x-t_-t-o_-i-m-a-g-e-v1/media__3/image-0efef156-278c-4ac8-8505-bf36bc116797.png?Expires=2101056245&Key-Pair-Id=K2ZDLYDZI2R1DF&Signature=LZQ2PJqll5M8FYfdc8JEZTlseLd3ZBf6HyZb9E8TS623h9zcjp40vmgxkUykUM9si5z1WLkJphFlVvk0S~t61z6n36KR7SQ9H8w7XpVXO4vaQr~OIiAj7wlqO9d1L8y-s1eBIphUkOwKBzWl8SVjF1NkbNELE6ulVtYgIyO4Ga0zyXOiMGFjCarPgHZLsZCzsNAVjXKdMyBI1bXBcV5i8VeV5phezlsr0s7NXMemKB5m7XA30tC0leLpOw0bdIe-~pybTypzUYauKr1GQOagyAYoLe3PXu7jn0LTZk2cKNKdd8sLyZg1VSyr2bO2RGumRWhEeXdOnNIqkX~8GwUFLA__",
   "for-men::Men's Health Essentials": "https://cms-toolkit-artifacts.artlist.io/content/-t-e-x-t_-t-o_-i-m-a-g-e-v1/media__5/image-17833be7-57f3-4460-a547-14f0121c7d88.png?Expires=2101056251&Key-Pair-Id=K2ZDLYDZI2R1DF&Signature=F7D88zf2YWscv2YBPjVrPCTzAivHDwImZDPYZVI7Oa8r0ilcOKu5u-eU5f1G4XSAyHtX1Jq30DRLAeV7PJUcHb6nLgatau6vmLFePjpVEjn2P-xTu3oOneDNLSbmcTEBFOZqHCqKKw3BxwLNJHaq3OKf2ES2AsJNkB7XjmbNVg4SVTH151njk2rK-JJ1M7~wuGR9327aRPQuACzpjI6qXygCfdD~hh3w9RV7luhX2zEGbDTIty-4rkit5uWFyvHqyR648UL9ZNRG-5CeR7oZnbIsnKNyKLzDUm6oJZElVtCku9SlnrDSJjF9kuxCEiAt7B9lXlsAXfFY6ONPFq-NCA__",
   "for-women::Training Through Menopause": "https://cms-toolkit-artifacts.artlist.io/content/-t-e-x-t_-t-o_-i-m-a-g-e-v1/media__9/image-cff40180-3e8c-4815-aa27-e748f7a5ec60.png?Expires=2101056264&Key-Pair-Id=K2ZDLYDZI2R1DF&Signature=hremvenA9caN7FwHGdzESpCrkIJpx8r2y0S9MZxaHACkZPtVqFoBaRPBSlXtRucHR8jbBD5xhhdrlq-uLghTZzfO2jrC35aJ1iLv4mTStnnrqepdg70IND1k~AZlvdsLlmrTwvEebAbr5iasM7mql3RKyXj6Qlctue4ND442RCuRBZAYjIW05VpKOkVwLjtv3b14c5245lAzcP~8Unvwl3HtpQn8~jwUfZjhENDiFHADc0Vq8ZXLHT8J2ONBYrTuIsa3BGO17XHgaXPl1FjEmPnn-UE2-6O1qIwVULoHy5ir7elnclkavH5scbkb-wDzuCVBk2dFdM5bqoovWYyxqg__",
@@ -2628,8 +2619,99 @@ export async function seedLabLifeStageOnce(): Promise<void> {
         console.error(`[startup-migration] lab life-stage failed for ${topic.slug}:`, inner?.message || inner);
       }
     }
+    await tidyStartHereOnce();
   } catch (e: any) {
     console.error("[startup-migration] lab life-stage seed failed:", e?.message || e);
+  }
+}
+
+// Start Here changes (1 Dec 2026, Mark):
+// 1. "Getting the Most From Your AI Coach" is removed. Start Here is one path.
+//    The path is deleted with its "coming soon" placeholder lessons (lesson links,
+//    assignments, progress and favourites go with it by cascade). Only
+//    coming-soon items that sit in no other path are deleted; a real video is
+//    never touched.
+// 2. A new first lesson, "What It Costs to Ignore Your Health", is added to
+//    "Getting Clear on What You Want" as a coming-soon placeholder; the
+//    existing lessons move down one place.
+// Idempotent: does nothing once the old path is gone and the lesson exists.
+async function tidyStartHereOnce(): Promise<void> {
+  try {
+    const t = await pool.query(`SELECT id FROM learn_topics WHERE slug = 'start-here' LIMIT 1`);
+    if (!t.rowCount) return;
+    const topicId: number = t.rows[0].id;
+
+    const old = await pool.query(
+      `SELECT id FROM learning_paths WHERE topic_id = $1 AND title = 'Getting the Most From Your AI Coach'`,
+      [topicId],
+    );
+    for (const row of old.rows) {
+      const items = await pool.query(
+        `SELECT c.id FROM learn_content_library c
+           JOIN learning_path_content lpc ON lpc.library_item_id = c.id
+          WHERE lpc.path_id = $1 AND c.content_type = 'coming_soon'`,
+        [row.id],
+      );
+      const ids: number[] = items.rows.map((r: any) => r.id);
+      await pool.query(`DELETE FROM learning_paths WHERE id = $1`, [row.id]);
+      let removed = 0;
+      if (ids.length) {
+        const del = await pool.query(
+          `DELETE FROM learn_content_library c
+            WHERE c.id = ANY($1::int[]) AND c.content_type = 'coming_soon'
+              AND NOT EXISTS (SELECT 1 FROM learning_path_content x WHERE x.library_item_id = c.id)`,
+          [ids],
+        );
+        removed = del.rowCount ?? 0;
+      }
+      console.log(`[startup-migration] start-here: removed path ${row.id} "Getting the Most From Your AI Coach" and ${removed} coming-soon lessons`);
+    }
+
+    const gc = await pool.query(
+      `SELECT id FROM learning_paths WHERE topic_id = $1 AND title = 'Getting Clear on What You Want' LIMIT 1`,
+      [topicId],
+    );
+    if (!gc.rowCount) return;
+    const pathId: number = gc.rows[0].id;
+    const newTitle = "What It Costs to Ignore Your Health";
+    const has = await pool.query(
+      `SELECT 1 FROM learn_content_library c
+         JOIN learning_path_content lpc ON lpc.library_item_id = c.id
+        WHERE lpc.path_id = $1 AND c.title = $2 LIMIT 1`,
+      [pathId, newTitle],
+    );
+    if (has.rowCount) return;
+    const item = await storage.createContentLibraryItem({
+      topicId,
+      title: newTitle,
+      description: "Coming soon",
+      contentType: "coming_soon",
+      contentUrl: "coming-soon",
+      isRequired: true,
+    } as any);
+    await pool.query(`UPDATE learning_path_content SET order_index = order_index + 1 WHERE path_id = $1`, [pathId]);
+    await storage.addContentToPath(pathId, item.id, 0);
+    // If two instances booted at once and both added it, keep the oldest copy.
+    const dupes = await pool.query(
+      `SELECT c.id FROM learn_content_library c
+         JOIN learning_path_content lpc ON lpc.library_item_id = c.id
+        WHERE lpc.path_id = $1 AND c.title = $2 ORDER BY c.id ASC`,
+      [pathId, newTitle],
+    );
+    if ((dupes.rowCount ?? 0) > 1) {
+      const extra = dupes.rows.slice(1).map((r: any) => r.id);
+      await pool.query(`DELETE FROM learn_content_library WHERE id = ANY($1::int[]) AND content_type = 'coming_soon'`, [extra]);
+      const rest = await pool.query(
+        `SELECT id FROM learning_path_content WHERE path_id = $1 ORDER BY order_index ASC, id ASC`,
+        [pathId],
+      );
+      for (let i = 0; i < rest.rows.length; i++) {
+        await pool.query(`UPDATE learning_path_content SET order_index = $1 WHERE id = $2`, [i, rest.rows[i].id]);
+      }
+    }
+    console.log(`[startup-migration] start-here: added "${newTitle}" as lesson 1 of path ${pathId}`);
+  } catch (e: any) {
+    console.error("[startup-migration] start-here tidy failed:", e?.message || e);
   }
 }
 

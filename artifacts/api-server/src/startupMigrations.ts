@@ -2620,8 +2620,82 @@ export async function seedLabLifeStageOnce(): Promise<void> {
       }
     }
     await tidyStartHereOnce();
+    await addBackNeckStrengthLessonOnce();
   } catch (e: any) {
     console.error("[startup-migration] lab life-stage seed failed:", e?.message || e);
+  }
+}
+
+// Easing Back & Neck Pain (2 Dec 2026, Mark): adds a new coming-soon lesson,
+// "Strength Exercises for a Stiff Back & Neck", straight after "Stretches for a
+// Stiff Back & Neck"; the lessons after it move down one place. Idempotent: does
+// nothing once the lesson is in the path.
+async function addBackNeckStrengthLessonOnce(): Promise<void> {
+  try {
+    const p = await pool.query(
+      `SELECT id, topic_id FROM learning_paths WHERE title = 'Easing Back & Neck Pain' ORDER BY id ASC LIMIT 1`,
+    );
+    if (!p.rowCount) return;
+    const pathId: number = p.rows[0].id;
+    const topicId: number = p.rows[0].topic_id;
+    const newTitle = "Strength Exercises for a Stiff Back & Neck";
+    const has = await pool.query(
+      `SELECT 1 FROM learn_content_library c
+         JOIN learning_path_content lpc ON lpc.library_item_id = c.id
+        WHERE lpc.path_id = $1 AND c.title = $2 LIMIT 1`,
+      [pathId, newTitle],
+    );
+    if (has.rowCount) return;
+    const after = await pool.query(
+      `SELECT lpc.order_index FROM learning_path_content lpc
+         JOIN learn_content_library c ON c.id = lpc.library_item_id
+        WHERE lpc.path_id = $1 AND c.title = 'Stretches for a Stiff Back & Neck' LIMIT 1`,
+      [pathId],
+    );
+    let position: number;
+    if (after.rowCount) {
+      position = Number(after.rows[0].order_index) + 1;
+      await pool.query(
+        `UPDATE learning_path_content SET order_index = order_index + 1 WHERE path_id = $1 AND order_index >= $2`,
+        [pathId, position],
+      );
+    } else {
+      const max = await pool.query(
+        `SELECT COALESCE(MAX(order_index), -1) AS m FROM learning_path_content WHERE path_id = $1`,
+        [pathId],
+      );
+      position = Number(max.rows[0].m) + 1;
+    }
+    const item = await storage.createContentLibraryItem({
+      topicId,
+      title: newTitle,
+      description: "Coming soon",
+      contentType: "coming_soon",
+      contentUrl: "coming-soon",
+      isRequired: true,
+    } as any);
+    await storage.addContentToPath(pathId, item.id, position);
+    // If two instances booted at once and both added it, keep the oldest copy.
+    const dupes = await pool.query(
+      `SELECT c.id FROM learn_content_library c
+         JOIN learning_path_content lpc ON lpc.library_item_id = c.id
+        WHERE lpc.path_id = $1 AND c.title = $2 ORDER BY c.id ASC`,
+      [pathId, newTitle],
+    );
+    if ((dupes.rowCount ?? 0) > 1) {
+      const extra = dupes.rows.slice(1).map((r: any) => r.id);
+      await pool.query(`DELETE FROM learn_content_library WHERE id = ANY($1::int[]) AND content_type = 'coming_soon'`, [extra]);
+    }
+    const rest = await pool.query(
+      `SELECT id FROM learning_path_content WHERE path_id = $1 ORDER BY order_index ASC, id ASC`,
+      [pathId],
+    );
+    for (let i = 0; i < rest.rows.length; i++) {
+      await pool.query(`UPDATE learning_path_content SET order_index = $1 WHERE id = $2`, [i, rest.rows[i].id]);
+    }
+    console.log(`[startup-migration] back-neck: added "${newTitle}" to path ${pathId} at position ${position}`);
+  } catch (e: any) {
+    console.error("[startup-migration] back-neck strength lesson failed:", e?.message || e);
   }
 }
 

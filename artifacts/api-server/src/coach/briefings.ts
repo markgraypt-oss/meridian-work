@@ -374,11 +374,11 @@ async function buildCycleContextText(userId: string): Promise<string> {
     );
 
     const phaseDescriptions: Record<string, string> = {
-      menstrual:   "Menstrual phase (days 1-5). Energy typically lower. Rest and gentle movement most appropriate.",
-      follicular:  "Follicular phase (post-period). Energy rising. Good window for challenge and higher intensity.",
-      ovulatory:   "Ovulatory phase (mid-cycle peak). Peak energy and strength. Body tolerates high intensity well.",
-      luteal:      "Luteal phase (post-ovulation). Progesterone rising. Energy more variable. Consistency over intensity.",
-      late_luteal: "Late luteal phase (final days before period). Body approaching next cycle. Prioritise recovery and lower-intensity movement.",
+      menstrual:   "Menstrual phase (period days). Some women feel more tired or have cramps, others feel fine.",
+      follicular:  "Follicular phase (after the period, before ovulation).",
+      ovulatory:   "Ovulatory phase (estimated window around ovulation).",
+      luteal:      "Luteal phase (after ovulation). HRV can run a little lower and resting HR a little higher than usual.",
+      late_luteal: "Late luteal phase (final days before the period). HRV can run a little lower and resting HR a little higher than usual. Some women notice symptoms such as fatigue or bloating.",
     };
 
     const symptoms = Array.isArray(latestLog.symptoms) && latestLog.symptoms.length
@@ -388,7 +388,7 @@ async function buildCycleContextText(userId: string): Promise<string> {
     const flow = latestLog.flow
       ? `\n- Flow: ${latestLog.flow}` : "";
 
-    return `\nCYCLE TRACKER DATA (use to contextualise recovery, energy expectations, and training recommendations. Never make it the headline. Never ask about it in the closing question. Treat as supporting physiological context only):
+    return `\nCYCLE TRACKER DATA (supporting context only, for explaining HRV, resting HR and energy readings. Do NOT change training intensity or recommendations by cycle phase: the evidence does not support phase-based training. Base any adjustment on readiness, the check-in and logged symptoms. Never make it the headline. Never ask about it in the closing question):
 - Current phase: ${phase.phase} - cycle day ${phase.cycleDay} of ${settings.avgCycleLength}
 - Phase context: ${phaseDescriptions[phase.phase] || ""}
 - Days until next period: ${phase.daysUntilNextPeriod > 0 ? phase.daysUntilNextPeriod : "due"}${flow}${symptoms}${notes}`;

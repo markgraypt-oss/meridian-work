@@ -186,3 +186,27 @@ export async function countWaitlist(): Promise<number> {
   const [r] = await db.select({ n: sql<number>`count(*)` }).from(waitlistSignups);
   return Number(r?.n || 0);
 }
+
+/**
+ * Remove one waitlist row (test entries, mistakes). Also takes the address off
+ * the Resend "Waitlist" and "Applications" segments so it gets no broadcasts.
+ * The Resend contact itself stays, because it may be on other lists (Testers).
+ */
+export async function deleteWaitlistSignup(id: number): Promise<{ deleted: boolean; email?: string; segmentsRemoved?: number }> {
+  const [row] = await db.delete(waitlistSignups).where(sql`${waitlistSignups.id} = ${id}`).returning({ email: waitlistSignups.email });
+  if (!row) return { deleted: false };
+  let segmentsRemoved = 0;
+  if (resend) {
+    for (const segmentId of [process.env.RESEND_WAITLIST_SEGMENT_ID, process.env.RESEND_APPLICATIONS_SEGMENT_ID]) {
+      if (!segmentId) continue;
+      try {
+        const { error } = await resend.contacts.segments.remove({ email: row.email, segmentId });
+        if (error) console.error("[WAITLIST] Resend segment remove error:", error);
+        else segmentsRemoved++;
+      } catch (err) {
+        console.error("[WAITLIST] Resend segment remove error:", err);
+      }
+    }
+  }
+  return { deleted: true, email: row.email, segmentsRemoved };
+}

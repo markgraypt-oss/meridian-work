@@ -6,7 +6,7 @@ import { parseDurationToSecondsServer, parseRestServer, perSetWorkSeconds, resol
 import { db, pool } from "../db";
 import { setupAuth, isAuthenticated, generateResetToken, hashToken, sendUserInviteEmail, sendUserInviteEmailsBatch, INVITE_LINK_DAYS, sendPasswordResetEmail, sendTesterWelcomeEmail, sendTesterSignupNotification, addTesterToAudience, TESTFLIGHT_URL, PLAY_TESTING_URL, sendSupportMessageToAdmin } from "../replitAuth";
 import { QUESTIONS as LD_QUESTIONS, INTRO_COPY as LD_INTRO, CARD_COPY as LD_CARD, getStatus as ldGetStatus, validate as ldValidate, saveAnswers as ldSave, personalLine as ldPersonalLine, aggregateForCompany as ldAggregate, periodKeyFor as ldPeriodKey } from "../loadDiagnostic";
-import { saveWaitlistSignup, addToWaitlistSegment, sendWaitlistConfirmation, sendWaitlistAdminPing, countWaitlist, addToApplicationsSegment, sendApplicationConfirmation, sendApplicationAdminPing, STAFF_BANDS, type StaffBand } from "../waitlist";
+import { saveWaitlistSignup, addToWaitlistSegment, sendWaitlistConfirmation, sendWaitlistAdminPing, countWaitlist, deleteWaitlistSignup, addToApplicationsSegment, sendApplicationConfirmation, sendApplicationAdminPing, STAFF_BANDS, type StaffBand } from "../waitlist";
 import { looksLikeBotSignup } from "../signupBotCheck";
 import { getDuePrompt, recordPromptEvent, validateAnswers, wantsReview, emailMarkAboutAnswer, listTesterFeedback, runTesterPromptSweep, isTesterUser, type PromptKey } from "../testerPrompts";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
@@ -2879,6 +2879,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
       return res.json({ count: await countWaitlist(), rows });
     } catch (error) {
       console.error("[WAITLIST] list error:", error);
+      return res.status(500).json({ message: "Failed" });
+    }
+  });
+
+  // Remove one waitlist row by id (test entries, mistakes). Admin only.
+  // Also takes the address off the Resend waitlist lists. Cannot be undone.
+  app.delete('/api/admin/waitlist/:id', isAuthenticated, requireAdmin, async (req: any, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Bad id" });
+      const result = await deleteWaitlistSignup(id);
+      if (!result.deleted) return res.status(404).json({ message: "No waitlist row with that id" });
+      return res.json({ ok: true, ...result, count: await countWaitlist() });
+    } catch (error) {
+      console.error("[WAITLIST] delete error:", error);
       return res.status(500).json({ message: "Failed" });
     }
   });

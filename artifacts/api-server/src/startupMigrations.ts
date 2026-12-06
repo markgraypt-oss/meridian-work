@@ -2621,8 +2621,36 @@ export async function seedLabLifeStageOnce(): Promise<void> {
     }
     await tidyStartHereOnce();
     await addBackNeckStrengthLessonOnce();
+    await replaceTravelHotelWorkoutLessonOnce();
   } catch (e: any) {
     console.error("[startup-migration] lab life-stage seed failed:", e?.message || e);
+  }
+}
+
+// Staying on Track While Travelling (6 Dec 2026, Mark): no follow-along workout
+// in this path. The coming-soon lesson "A Hotel-Room Workout, No Kit" becomes
+// "Training Anywhere With a Travel Kit". Renamed in place so it keeps its
+// position. Only touches a coming_soon placeholder; does nothing once renamed.
+async function replaceTravelHotelWorkoutLessonOnce(): Promise<void> {
+  try {
+    const newTitle = "Training Anywhere With a Travel Kit";
+    const r = await pool.query(
+      `UPDATE learn_content_library c
+          SET title = $1
+         FROM learning_path_content lpc, learning_paths p
+        WHERE lpc.library_item_id = c.id
+          AND p.id = lpc.path_id
+          AND p.title = 'Staying on Track While Travelling'
+          AND c.content_type = 'coming_soon'
+          AND c.title ILIKE '%hotel%workout%'
+        RETURNING c.id`,
+      [newTitle],
+    );
+    if (r.rowCount) {
+      console.log(`[startup-migration] travel: hotel workout lesson renamed to "${newTitle}" (${r.rows.map((x: any) => x.id).join(", ")})`);
+    }
+  } catch (e: any) {
+    console.error("[startup-migration] travel hotel lesson rename failed:", e?.message || e);
   }
 }
 

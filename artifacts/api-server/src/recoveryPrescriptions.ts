@@ -23,6 +23,9 @@
  *     P44  claude/programmes/44-pain-free-lower-back.md
  *     P45  claude/programmes/45-supple-ankles-feet.md
  *     T2   claude/corrective-track-2-research.md (elbow, wrist, knee, Achilles)
+ *     MOB  claude/mobility-corrective-research.md (neck, shoulder, thoracic, hip)
+ *     TEN  claude/tendinopathy-loading-staging-research.md
+ *     HAM  claude/posterior-knee-hamstring-tendinopathy-research.md (Goom 2016)
  *     BIBLE claude/coaching-bible.md
  *   and, checked on 9 Dec 2026:
  *     McGill  "Enhancing Low Back Health through Stabilization Exercise":
@@ -68,9 +71,18 @@ export interface Prescription {
   source: string;
   /** 'table' = this exercise has its own entry. 'type' = a default for its type. */
   basis: 'coach' | 'table' | 'type';
+  /**
+   * Exercises that do the same job share a group ("knee-isometric": wall sit,
+   * Spanish squat, split squat hold). A recovery block takes only the first
+   * exercise of a group from the coach's list: nobody warms up with three
+   * 5 x 45 second quad holds.
+   */
+  group: string | null;
+  /** Where it sits in a warm-up: 0 soft tissue, 1 mobility, 2 stretch, 3 holds and activation. */
+  stage: 0 | 1 | 2 | 3;
 }
 
-type Built = Omit<Prescription, 'source' | 'basis'>;
+type Built = Omit<Prescription, 'source' | 'basis' | 'group' | 'stage'>;
 
 const EACH = ' each side';
 
@@ -118,6 +130,7 @@ interface Entry {
   none?: string[];
   rx: Built;
   source: string;
+  group?: string;
 }
 
 /** Most specific first: the first entry that matches wins. */
@@ -147,13 +160,20 @@ const TABLE: Entry[] = [
   { all: ['foam', 'roller', 'angels'], rx: reps(10, 2), source: 'P43' },
   { all: ['foam', 'roller', 'calf'], rx: hold(45, 1, true), source: 'P45' },
   { all: ['foam', 'roller'], rx: hold(45, 1), source: 'P42' },
+  { all: ['squeeze'], rx: hold(30, 3, false, 'On the sore side. Squeeze firmly, with no pain.'), source: 'T2 section 3 (isometric and ball-squeeze holds 3-4 x 30 s)', group: 'grip-squeeze' },
+  { all: ['lacrosse', 'ball', 'forearm'], rx: hold(60, 1, true, 'On the muscle, not on the bony point of the elbow.'), source: 'TEN section 4 (1-2 min of soft-tissue work per area)' },
+  { all: ['wrist', 'sequence'], rx: hold(60, 1, true), source: 'TEN section 4 (1-2 min of soft-tissue work per area)' },
   { all: ['lacrosse', 'ball'], rx: hold(45, 1), source: 'BIBLE (warm-up soft tissue)' },
   { all: ['open', 'book'], rx: reps(8, 1, true), source: 'P42' },
   { all: ['thread', 'needle'], rx: reps(8, 1, true), source: 'P43' },
   { all: ['prone', 'external', 'rotation'], rx: reps(10, 2), source: 'P43' },
   { all: ['side', 'lying', 'external', 'rotation'], rx: reps(12, 2), source: 'P42' },
   { all: ['external', 'rotation', '90'], rx: reps(12, 2), source: 'P42' },
-  { all: ['external', 'rotation'], rx: reps('15 (hold the last rep 20 secs)', 3), source: 'P42; Dube 2024' },
+  { all: ['external', 'rotation', 'elbow', 'knee'], rx: reps(12, 2, true), source: 'P42 (dumbbell external rotation 2 x 12)' },
+  // Walk-outs have no dose in any source read so far: they take the low-load default and are logged.
+  { all: ['external', 'rotation'], none: ['walk'], rx: reps('15 (hold the last rep 20 secs)', 3), source: 'P42; Dube 2024' },
+  { all: ['scapular', 'protraction'], rx: reps(12, 2), source: 'MOB section 1 (serratus and scapular work 2-3 x 12-15)' },
+  { all: ['thoracic', 'rotation'], rx: reps(8, 1, true), source: 'MOB section 5B (thoracic rotations 8-10 each side)' },
   { all: ['internal', 'rotation'], rx: reps(15, 2), source: 'P42' },
   { all: ['wall', 'slide'], rx: reps(10, 2), source: 'P42' },
   { all: ['pec', 'stretch'], rx: hold(30, 2), source: 'P42; ACSM' },
@@ -166,24 +186,43 @@ const TABLE: Entry[] = [
   { all: ['suitcase', 'carry'], rx: reps('20 m', 2, true), source: 'P42, P43' },
 
   // ── Neck (gentle range only, never loaded) ─────────────────────────────────
+  { all: ['chin', 'tuck'], rx: reps('10 (hold 10 secs)', 1, false, 'Gentle. Long neck, no jaw jut.'), source: 'MOB section 2 (deep neck flexor holds 10 x 10 s)', group: 'chin-tuck' },
   { all: ['cars'], rx: reps('3 each direction', 1, false, 'Slow and controlled. Stay in a range with no pain.'), source: 'P43' },
   { all: ['neck', 'lateral', 'flexion'], rx: reps(6, 1, true), source: 'P43' },
   { all: ['levator', 'stretch'], rx: hold(25, 2, true), source: 'P43; ACSM' },
   { all: ['upper', 'trap', 'stretch'], rx: hold(25, 2, true), source: 'P43; ACSM' },
 
   // ── Knee and tendon isometrics ─────────────────────────────────────────────
-  { all: ['wall', 'sit'], rx: hold(45, 5, false, 'About 70% effort. Rest 2 minutes between holds.', '2 min'), source: 'T2; Rio 2015' },
-  { all: ['spanish', 'squat'], rx: hold(45, 5, false, 'About 70% effort. Rest 2 minutes between holds.', '2 min'), source: 'T2; Rio 2015' },
-  { all: ['isometric', 'knee', 'extension'], rx: hold(45, 5, false, 'About 70% effort. Rest 2 minutes between holds.', '2 min'), source: 'T2; Rio 2015' },
-  { all: ['isometric', 'calf'], rx: hold(45, 5, false, 'A firm effort you can hold without pain building.'), source: 'T2 (Achilles evidence is weaker: O\'Neill 2019)' },
+  { all: ['wall', 'sit'], rx: hold(45, 5, false, 'About 70% effort. Rest 2 minutes between holds.', '2 min'), source: 'T2; Rio 2015', group: 'knee-isometric' },
+  { all: ['spanish', 'squat'], rx: hold(45, 5, false, 'About 70% effort. Rest 2 minutes between holds.', '2 min'), source: 'T2; Rio 2015', group: 'knee-isometric' },
+  { all: ['split', 'squat', 'hold'], rx: hold(45, 5, false, 'On the sore side. About 70% effort. Rest 2 minutes between holds.', '2 min'), source: 'T2; Rio 2015', group: 'knee-isometric' },
+  { all: ['isometric', 'knee', 'extension'], rx: hold(45, 5, false, 'About 70% effort. Rest 2 minutes between holds.', '2 min'), source: 'T2; Rio 2015', group: 'knee-isometric' },
+  { all: ['calf', 'isometric'], rx: hold(45, 5, false, 'On the sore side. A firm effort you can hold without pain building.'), source: 'T2 (Achilles evidence is weaker: O\'Neill 2019)' },
+  { all: ['terminal', 'knee', 'extension'], rx: reps(12, 2, true), source: 'T2 section 4 (named, no dose given); Phase 1 pattern 2 x 10-15' },
+  { all: ['leg', 'extension'], rx: reps(12, 2, true), source: 'T2 section 4 (named, no dose given); Phase 1 pattern 2 x 10-15' },
+  { all: ['leg', 'curl'], rx: reps('15 (3 secs up, 3 secs down)', 3), source: 'HAM section 4a (Goom 2016: 3-4 sets from a 15 rep load, 3 s up and 3 s down)', group: 'leg-curl' },
+  { all: ['hamstring', 'stretch'], rx: hold(30, 2, true), source: 'ACSM' },
+  { all: ['couch', 'stretch'], rx: hold(30, 2, true), source: 'ACSM' },
+  { all: ['90', '90'], rx: hold(30, 2, true), source: 'ACSM' },
+  { all: ['hip', 'abduction'], rx: reps(12, 2, true), source: 'T2 section 4 (hip abductor work for knee pain, no dose given); Phase 1 pattern 2 x 10-15' },
 
   // ── Elbow and wrist ────────────────────────────────────────────────────────
-  { all: ['isometric', 'wrist'], rx: hold(30, 4, false, 'Keep the effort below the point where it hurts.'), source: 'T2; Coombes 2016' },
+  { all: ['isometric', 'wrist'], rx: hold(30, 4, false, 'On the sore side. Keep the effort below the point where it hurts.'), source: 'T2; Coombes 2016' },
+  { all: ['wrist', 'extension'], none: ['eccentric'], rx: reps(12, 2, true, 'Slow and controlled.'), source: 'T2 section 3 (wrist curls and reverse curls 2-3 x 12-15, slow)' },
+  { all: ['wrist', 'flexion'], none: ['eccentric'], rx: reps(12, 2, true, 'Slow and controlled.'), source: 'T2 section 3 (wrist curls and reverse curls 2-3 x 12-15, slow)' },
+  { all: ['supination'], rx: reps(12, 2, true), source: 'T2 section 3 (pronation and supination 2-3 x 12)' },
   { all: ['tyler', 'twist'], rx: reps(15, 3, false, 'Lower for 4 seconds.'), source: 'T2 (Tyler 2010)' },
   { all: ['eccentric', 'wrist'], rx: reps(15, 3, false, 'Lower for 4 seconds.'), source: 'T2 (Tyler 2010)' },
 
   // ── Ankle and foot ─────────────────────────────────────────────────────────
   { all: ['ankle', 'distraction'], rx: reps(10, 2, true), source: 'P45' },
+  { all: ['heel', 'cord'], rx: reps(10, 2, true), source: 'P45 (banded ankle distraction 2 x 10 each side)' },
+  { all: ['ankle', 'mobilisation'], rx: reps(10, 2, true), source: 'P45 (knee-to-wall mobilisation 2 x 10 each side)' },
+  { all: ['ankle', 'mobilization'], rx: reps(10, 2, true), source: 'P45 (knee-to-wall mobilisation 2 x 10 each side)' },
+  { all: ['heel', 'drop'], rx: reps('15 (lower for 3 secs)', 3, false, 'On the sore side.'), source: 'T2 section 7 (Beyer 2015: 3 sets from a 15 rep load, slow)' },
+  { all: ['heel', 'raise'], rx: reps(12, 2, false, 'Full range. Lower for 3 seconds.'), source: 'P45' },
+  { all: ['plantarflexion', 'inversion'], rx: reps(12, 2, true), source: 'T2 section 5 (resisted ankle inversion named, no dose given); Phase 1 pattern 2 x 10-15' },
+  { all: ['banded', 'tibialis', 'raise'], rx: reps(15, 2, true), source: 'P45' },
   { all: ['knee', 'to', 'wall'], rx: reps(10, 2, true), source: 'P45' },
   { all: ['calf', 'stretch'], rx: hold(30, 2, true), source: 'P45; ACSM' },
   { all: ['soleus', 'stretch'], rx: hold(30, 2, true), source: 'P45; ACSM' },
@@ -249,20 +288,29 @@ function fromCoach(rx: { sets?: number; reps?: string | number; duration?: strin
   return reps(String(rx.reps ?? 10), count);
 }
 
+function stageOf(e: ExerciseLike, toks: string[], rx: Built): 0 | 1 | 2 | 3 {
+  if (hasWord(toks, 'squeeze')) return 3;
+  if ((hasWord(toks, 'foam') && hasWord(toks, 'roller')) || hasWord(toks, 'lacrosse')) return 0;
+  const movement = e.movement || [];
+  if (hasWord(toks, 'stretch') || (movement.includes('Static Stretches') && rx.durationType === 'timer')) return 2;
+  if (movement.includes('Mobility') || movement.includes('Dynamic Stretches') || String(e.exerciseType || '').toLowerCase() === 'general') return 1;
+  return 3;
+}
+
 export function prescriptionFor(
   exercise: ExerciseLike,
   coach?: { sets?: number; reps?: string | number; duration?: string } | null,
 ): Prescription {
-  if (coach && (coach.reps != null || coach.duration)) {
-    return { ...fromCoach(coach), source: 'coach', basis: 'coach' };
-  }
   const toks = tokens(exercise.name || '');
-  for (const entry of TABLE) {
-    if (!entry.all.every((w) => hasWord(toks, w))) continue;
-    if (entry.none && entry.none.some((w) => hasWord(toks, w))) continue;
-    return { ...entry.rx, source: entry.source, basis: 'table' };
+  const entry = TABLE.find((en) => en.all.every((w) => hasWord(toks, w)) && !(en.none && en.none.some((w) => hasWord(toks, w))));
+  if (coach && (coach.reps != null || coach.duration)) {
+    const rx = fromCoach(coach);
+    return { ...rx, source: 'coach', basis: 'coach', group: entry?.group ?? null, stage: stageOf(exercise, toks, rx) };
+  }
+  if (entry) {
+    return { ...entry.rx, source: entry.source, basis: 'table', group: entry.group ?? null, stage: stageOf(exercise, toks, entry.rx) };
   }
   const d = typeDefault(exercise, toks);
   console.warn(`[recovery-prescription] no entry for "${exercise.name}" (id ${exercise.id}); used the ${d.kind} default ${d.rx.summary}`);
-  return { ...d.rx, source: d.source, basis: 'type' };
+  return { ...d.rx, source: d.source, basis: 'type', group: null, stage: stageOf(exercise, toks, d.rx) };
 }

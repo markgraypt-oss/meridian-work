@@ -8064,7 +8064,15 @@ export class DatabaseStorage implements IStorage {
       if (reps.length === 0) return '';
       const n = reps.length;
       const allSame = reps.every((r: string) => r === reps[0]);
-      return allSame ? `${n}×${reps[0]}` : reps.join('/');
+      if (allSame) return `${n}×${reps[0]}`;
+      // Sets that differ only in the number and share their wording, e.g.
+      // "6 each side (hold 8 secs)" / "4 each side (hold 8 secs)": say the
+      // wording once, "6/4/2 each side (hold 8 secs)".
+      const parts = reps.map((r: string) => r.trim().match(/^(\d+(?:-\d+)?)(\s+\D.*)$/));
+      if (parts.every((m) => m && m[2] === parts[0]![2])) {
+        return `${parts.map((m) => m![1]).join('/')}${parts[0]![2]}`;
+      }
+      return reps.join('/');
     };
 
     // Resolve each position's per-week workout + exercise list once (reused for both views).

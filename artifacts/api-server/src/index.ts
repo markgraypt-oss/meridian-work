@@ -97,6 +97,11 @@ if (Number.isNaN(port) || port <= 0) {
           import("./bodyMapChecks").then(({ seedShoulderMovementChecksOnce }) =>
             seedShoulderMovementChecksOnce(),
           ).catch((e: any) => logger.error({ e }, "[startup-migration] shoulder movement checks seed failed"));
+          // Pain-Free Lower Back programmes: the McGill exercises move to his own
+          // method (short holds, descending sets). Once per database.
+          import("./lowerBackMcGill").then(({ applyLowerBackMcGillHoldsOnce }) =>
+            applyLowerBackMcGillHoldsOnce(),
+          ).catch((e: any) => logger.error({ e }, "[startup-migration] lower back McGill short holds failed"));
         });
     }).catch((e: any) => logger.error({ e }, "[startup-migration] startup migrations import failed"));
 

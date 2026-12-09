@@ -498,7 +498,7 @@ export interface RecoveryDrill {
 }
 
 /** At most this many drills in the block: it is a primer, not a second workout. */
-export const MAX_RECOVERY_DRILLS = 4;
+export const MAX_RECOVERY_DRILLS = 5;
 
 /**
  * The coach's recovery exercises for the area, each with a prescription of its
@@ -511,23 +511,39 @@ export const MAX_RECOVERY_DRILLS = 4;
 export function recoveryDrillsFor(pool: SubstitutionPool, allExercises: ExerciseLike[]): RecoveryDrill[] {
   const byId = new Map(allExercises.map((e) => [e.id, e]));
   const out: RecoveryDrill[] = [];
+  // The coach's list, in the coach's order. Only the first exercise of each
+  // "same job" group is taken (one quad isometric, not three), up to the cap.
+  const taken: Array<{ drill: RecoveryDrill; stage: number; order: number }> = [];
+  const groupsUsed = new Set<string>();
   for (const id of pool.substituteExerciseIds) {
-    if (out.length >= MAX_RECOVERY_DRILLS) break;
+    if (taken.length >= MAX_RECOVERY_DRILLS) break;
     const e = byId.get(id);
-    if (!e || out.some((d) => d.exerciseLibraryId === e.id)) continue;
+    if (!e || taken.some((t) => t.drill.exerciseLibraryId === e.id)) continue;
     const rx = prescriptionFor(e, pool.drillPrescriptions?.[String(id)]);
-    out.push({
-      exerciseLibraryId: e.id,
-      name: e.name,
-      imageUrl: thumb(e),
-      sets: rx.sets,
-      durationType: rx.durationType,
-      summary: rx.summary,
-      notes: rx.notes,
-      rest: rx.rest,
-      basis: rx.basis,
+    if (rx.group) {
+      if (groupsUsed.has(rx.group)) continue;
+      groupsUsed.add(rx.group);
+    }
+    taken.push({
+      stage: rx.stage,
+      order: taken.length,
+      drill: {
+        exerciseLibraryId: e.id,
+        name: e.name,
+        imageUrl: thumb(e),
+        sets: rx.sets,
+        durationType: rx.durationType,
+        summary: rx.summary,
+        notes: rx.notes,
+        rest: rx.rest,
+        basis: rx.basis,
+      },
     });
   }
+  // Warm-up order: soft tissue, then mobility, then stretches, then holds and
+  // activation. Within a stage the coach's own order stands.
+  taken.sort((a, b) => a.stage - b.stage || a.order - b.order);
+  for (const t of taken) out.push(t.drill);
   return out;
 }
 

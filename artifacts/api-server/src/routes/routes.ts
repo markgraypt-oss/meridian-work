@@ -4981,7 +4981,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Turn a stored programme cover (image_url) into something the mobile <Image> can load.
   // data: URLs (base64) and /uploads/... pass through unchanged; /objects/... (admin uploads to
   // object storage) become a signed, short-lived GET url — mirrors the progress-picture flow.
-  const resolveProgrammeImageUrl = async (stored: string | null | undefined): Promise<string | null | undefined> => {
+  // A signed storage link (https://storage.googleapis.com/...?X-Goog-Signature=...) expires after
+  // an hour. Editors load a programme (signed link), then save it back, which wrote the expiring
+  // link into image_url (programme 115, 24 Nov 2026). Turn any such link back into /objects/...
+  const unsignProgrammeImageUrl = (v: any): any => {
+    if (typeof v !== 'string' || !v.startsWith('https://storage.googleapis.com/')) return v;
+    try {
+      const path = new ObjectStorageService().normalizeObjectEntityPath(v);
+      return path.startsWith('/objects/') ? path : v;
+    } catch {
+      return v;
+    }
+  };
+
+  const resolveProgrammeImageUrl = async (raw: string | null | undefined): Promise<string | null | undefined> => {
+    const stored = unsignProgrammeImageUrl(raw);
     if (!stored || !stored.startsWith('/objects/')) return stored;
     try {
       const svc = new ObjectStorageService();
@@ -12029,7 +12043,7 @@ Rules:
     try {
       const userId = req.user.claims.sub;
       const requester = await storage.getUser(userId);
-      const parsed = insertProgramSchema.parse(req.body);
+      const parsed = insertProgramSchema.parse({ ...req.body, imageUrl: unsignProgrammeImageUrl(req.body?.imageUrl) });
       const programData = requester?.isAdmin
         ? { ...parsed, sourceType: parsed.sourceType ?? 'manual', createdByUserId: parsed.createdByUserId ?? null }
         : { ...parsed, sourceType: 'user_created', createdByUserId: userId };
@@ -12051,7 +12065,9 @@ Rules:
       const id = parseInt(req.params.id);
       const authz = await canEditProgramme(id, req.user.claims.sub);
       if (!authz.ok) return res.status(authz.status!).json({ message: authz.message });
-      const programData = insertProgramSchema.partial().parse(req.body);
+      const body = { ...req.body };
+      if ('imageUrl' in body) body.imageUrl = unsignProgrammeImageUrl(body.imageUrl);
+      const programData = insertProgramSchema.partial().parse(body);
       const program = await storage.updateProgram(id, programData);
       res.json(program);
     } catch (error) {

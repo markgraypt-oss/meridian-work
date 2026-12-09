@@ -91,3 +91,34 @@ export async function applyExerciseTagFixesOnce(): Promise<void> {
     console.error('[startup-migration] exercise movement tags failed:', e?.message || e);
   }
 }
+
+/**
+ * One-time spelling fix in the exercise library: "Singe-Leg Calf Isometrics"
+ * becomes "Single-Leg Calf Isometrics". The name shows to members in the calf
+ * recovery block. Matched on id AND the misspelt name, so nothing else can be
+ * renamed. Runs once (system_flags).
+ */
+const NAME_FLAG = 'exercise_name_fix_single_leg_calf_isometrics_v1';
+let nameFixRan = false;
+
+export async function fixSingleLegCalfIsometricsNameOnce(): Promise<void> {
+  if (nameFixRan) return;
+  nameFixRan = true;
+  try {
+    await pool.query(`CREATE TABLE IF NOT EXISTS system_flags (key text PRIMARY KEY, created_at timestamp DEFAULT now())`);
+    const seen = await pool.query(`SELECT 1 FROM system_flags WHERE key = $1 LIMIT 1`, [NAME_FLAG]);
+    if ((seen.rowCount ?? 0) > 0) return;
+    const clash = await pool.query(`SELECT 1 FROM exercise_library WHERE name = 'Single-Leg Calf Isometrics' LIMIT 1`);
+    if ((clash.rowCount ?? 0) > 0) {
+      console.log('[startup-migration] exercise name fix: "Single-Leg Calf Isometrics" already exists, nothing renamed');
+    } else {
+      const r = await pool.query(
+        `UPDATE exercise_library SET name = 'Single-Leg Calf Isometrics' WHERE id = 1264 AND name = 'Singe-Leg Calf Isometrics'`,
+      );
+      console.log(`[startup-migration] exercise name fix: ${r.rowCount ?? 0} exercise renamed to "Single-Leg Calf Isometrics"`);
+    }
+    await pool.query(`INSERT INTO system_flags (key) VALUES ($1) ON CONFLICT (key) DO NOTHING`, [NAME_FLAG]);
+  } catch (e: any) {
+    console.error('[startup-migration] exercise name fix failed:', e?.message || e);
+  }
+}

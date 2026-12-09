@@ -108,6 +108,10 @@ if (Number.isNaN(port) || port <= 0) {
           import("./exerciseTagFixes").then(({ applyExerciseTagFixesOnce }) =>
             applyExerciseTagFixesOnce(),
           ).catch((e: any) => logger.error({ e }, "[startup-migration] exercise movement tags failed"));
+          // Exercise library spelling: "Singe-Leg Calf Isometrics" -> "Single-Leg". Once per database.
+          import("./exerciseTagFixes").then(({ fixSingleLegCalfIsometricsNameOnce }) =>
+            fixSingleLegCalfIsometricsNameOnce(),
+          ).catch((e: any) => logger.error({ e }, "[startup-migration] exercise name fix failed"));
           // Recovery blocks: take out any added exercise a workout already had
           // (Cat Cow twice in one warm-up). Once per database.
           import("./programmeAddedBlocks").then(({ removeDuplicateAddedBlocksOnce }) =>

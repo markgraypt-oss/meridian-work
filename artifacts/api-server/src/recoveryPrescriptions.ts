@@ -203,6 +203,10 @@ const TABLE: Entry[] = [
   { all: ['upper', 'trap', 'stretch'], rx: hold(25, 2, true), source: 'P43; ACSM' },
 
   // ── Knee and tendon isometrics ─────────────────────────────────────────────
+  // Wall Sit, Spanish squat and the split squat hold are off the knee list (Mark,
+  // 9 Dec 2026): each holds the knee deep under load, the angle that loads the
+  // kneecap joint most in a weight-bearing exercise (Powers 2014; Escamilla 2009).
+  // The entries stay only so the exercises have numbers if listed for another area.
   { all: ['wall', 'sit'], rx: hold(45, 5, false, 'About 70% effort. Rest 2 minutes between holds.', '2 min'), source: 'T2; Rio 2015', group: 'knee-isometric' },
   // Never given for a sore knee or quad (see NEVER_OFFER_BY_AREA): the coach rates it a very intense knee exercise.
   { all: ['spanish', 'squat'], rx: hold(45, 5, false, 'About 70% effort. Rest 2 minutes between holds.', '2 min'), source: 'T2; Rio 2015', group: 'knee-isometric' },
@@ -212,20 +216,28 @@ const TABLE: Entry[] = [
   // sit in a warm-up; calf raises and heel drops are "load" work, done every
   // other day as training. One of them per block, the isometric first.
   { all: ['calf', 'isometric'], rx: hold(45, 5, false, 'On the sore side. A firm effort you can hold without pain building.'), source: 'T2 (Achilles evidence is weaker: O\'Neill 2019)', group: 'calf-loading', rank: 0 },
-  // Knee extension work: one per block. The coach's method for a sore knee or
-  // quad (Mark, 9 Dec 2026) is a leg extension done as an isometric hold or with
-  // a very slow lowering phase of 5-10 seconds, so a leg extension on the list
-  // is taken ahead of a terminal knee extension.
-  //   Machine: the isometric protocol was studied ON a leg extension machine:
-  //   5 x 45 s holds at 60 degrees of knee bend (Rio 2015; van Ark 2016).
-  //   Band: slow lowering. 6 reps of about 7 s is about 45 s under load a set,
-  //   the same as one of those holds. Two sets, because this is a warm-up.
-  { all: ['leg', 'extension', 'machine'], rx: hold(45, 5, false, 'Hold with your knees half bent. About 70% effort. Rest 2 minutes between holds.', '2 min'), source: 'Coach (Mark, 9 Dec 2026); Rio 2015; van Ark 2016', group: 'knee-isometric' },
-  { all: ['leg', 'extension'], rx: reps('6 each side (lower for 5 secs)', 2), source: 'Coach (Mark, 9 Dec 2026: very slow negatives, 5-10 s); sets sized to about 45 s under load (van Ark 2016)', group: 'knee-extension', rank: 0 },
+  // Knee extension work: one per block, a leg extension ahead of a terminal
+  // knee extension.
+  //   FIRST STAGE (built): short holds with the knee half bent.
+  //     - Half bent, because a seated leg extension loads the kneecap joint
+  //       least between 45 and 90 degrees of bend and most in the last 30
+  //       degrees before straight (Powers 2014; NATA position statement 2018).
+  //     - 10 second holds, because they eased patellar tendon pain as well as
+  //       40 second holds when total time was matched (Pearson 2020). The
+  //       5 x 45 s at 70% protocol (Rio 2015, six athletes) was not reproduced
+  //       (Holden 2020) and is an athlete's tendon dose, not a warm-up for an
+  //       undiagnosed sore knee.
+  //     - Holds before through-range work is also the order for a strained
+  //       thigh (Kary 2010).
+  //     - 2 x 5 is the coach-approved starting number (Mark, 9 Dec 2026).
+  //   NEXT STAGE (not built): the coach's very slow lowering, 5-10 seconds,
+  //   with his own sets and reps. No trial doses it.
+  { all: ['leg', 'extension', 'machine'], rx: reps('5 (hold 10 secs, knees half bent)', 2, false, 'Firm effort, no pain. Relax fully between holds.'), source: 'Coach (Mark, 9 Dec 2026); Pearson 2020; Powers 2014', group: 'knee-extension', rank: 0 },
+  { all: ['leg', 'extension'], rx: reps('5 each side (hold 10 secs, knee half bent)', 2, false, 'Firm effort, no pain. Relax fully between holds.'), source: 'Coach (Mark, 9 Dec 2026); Pearson 2020; Powers 2014', group: 'knee-extension', rank: 0 },
   { all: ['terminal', 'knee', 'extension'], rx: reps(12, 2, true), source: 'T2 section 4 (named, no dose given); Phase 1 pattern 2 x 10-15', group: 'knee-extension', rank: 1 },
   { all: ['leg', 'curl'], rx: reps('15 (3 secs up, 3 secs down)', 3), source: 'HAM section 4a (Goom 2016: 3-4 sets from a 15 rep load, 3 s up and 3 s down)', group: 'leg-curl' },
   { all: ['hamstring', 'stretch'], rx: hold(30, 2, true), source: 'ACSM' },
-  { all: ['couch', 'stretch'], rx: hold(30, 2, true), source: 'ACSM' },
+  { all: ['couch', 'stretch'], rx: hold(30, 2, true, 'Ease off before it hurts.'), source: 'ACSM; Kary 2010 (stretch to discomfort, not pain)' },
   { all: ['90', '90'], rx: hold(30, 2, true), source: 'ACSM' },
   { all: ['hip', 'abduction'], rx: reps(12, 2, true), source: 'T2 section 4 (hip abductor work for knee pain, no dose given); Phase 1 pattern 2 x 10-15' },
 

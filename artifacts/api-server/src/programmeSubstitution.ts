@@ -82,7 +82,9 @@ const NEVER_OFFER_BY_AREA: Record<string, RegExp[]> = {
   // Mark, 9 Dec 2026: "a spanish squat is also a very intense knee exercise, I
   // wouldn't have that anywhere near a knee rehab programme, not least at the
   // beginning."
-  knee: [/spanish\s+squat/i],
+  // Wall Sit added the same day: with thighs level it sits at the knee angle
+  // that loads the kneecap joint most (claude/knee-and-quad-recovery-block-research-9dec.md).
+  knee: [/spanish\s+squat/i, /wall\s+sit/i],
   quadriceps: [/spanish\s+squat/i],
 };
 

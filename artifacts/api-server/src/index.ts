@@ -119,6 +119,11 @@ if (Number.isNaN(port) || port <= 0) {
           import("./recoveryListFixes").then(({ tidyKneeAndQuadRecoveryListsOnce }) =>
             tidyKneeAndQuadRecoveryListsOnce(),
           ).catch((e: any) => logger.error({ e }, "[startup-migration] recovery lists (knee and quadriceps) failed"));
+          // Pain-Free Knees · Front: the Spanish squat comes out of weeks 1-4,
+          // a leg extension (holds, then slow lowering) takes its place. Once per database.
+          import("./painFreeKneesFront").then(({ removeSpanishSquatFromPainFreeKneesFrontOnce }) =>
+            removeSpanishSquatFromPainFreeKneesFrontOnce(),
+          ).catch((e: any) => logger.error({ e }, "[startup-migration] Pain-Free Knees Front (Spanish squat) failed"));
         });
     }).catch((e: any) => logger.error({ e }, "[startup-migration] startup migrations import failed"));
 

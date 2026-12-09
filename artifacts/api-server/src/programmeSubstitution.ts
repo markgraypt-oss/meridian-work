@@ -63,6 +63,35 @@ export interface SubstitutionPool {
   coachingNote?: string;
   /** Optional coach-written sets per recovery exercise, keyed by exercise id: { "123": { sets: 3, reps: "6 per side" } } or { sets: 3, duration: "15 sec" }. */
   drillPrescriptions?: Record<string, { sets?: number; reps?: string | number; duration?: string }>;
+  /**
+   * Exercises the coach never wants given to someone with pain in this body
+   * area: not in the recovery block, not as a swap. Set from the area of the
+   * assessment (see neverOfferFor), not stored on the outcome.
+   */
+  neverOffer?: RegExp[];
+}
+
+/**
+ * The coach's "never for this body area" list. An exercise named here is kept
+ * out of the recovery block and out of the swap suggestions for that area,
+ * whatever the area's list or the ranking says.
+ *
+ * Matched on the exercise NAME, so every version of the exercise is covered.
+ */
+const NEVER_OFFER_BY_AREA: Record<string, RegExp[]> = {
+  // Mark, 9 Dec 2026: "a spanish squat is also a very intense knee exercise, I
+  // wouldn't have that anywhere near a knee rehab programme, not least at the
+  // beginning."
+  knee: [/spanish\s+squat/i],
+  quadriceps: [/spanish\s+squat/i],
+};
+
+export function neverOfferFor(bodyPart: string | null | undefined): RegExp[] {
+  return NEVER_OFFER_BY_AREA[String(bodyPart || '').toLowerCase()] || [];
+}
+
+function isNeverOffered(pool: SubstitutionPool, e: ExerciseLike): boolean {
+  return (pool.neverOffer || []).some((rx) => rx.test(e.name || ''));
 }
 
 export interface FlagMatch {
@@ -419,6 +448,7 @@ export function rankSubstitutes(opts: {
   for (const candidate of allExercises) {
     if (candidate.id === original.id) continue;
     if (isNonTraining(candidate)) continue;
+    if (isNeverOffered(pool, candidate)) continue;
     const cLevel = candidate.level ? String(candidate.level).toLowerCase() : null;
     if (cLevel === NEVER_OFFER_LEVEL) continue;
     if (evaluateFlag(candidate, rules).tier === 'stop') continue;
@@ -518,6 +548,7 @@ export function recoveryDrillsFor(pool: SubstitutionPool, allExercises: Exercise
   for (const id of pool.substituteExerciseIds) {
     const e = byId.get(id);
     if (!e || listed.some((l) => l.e.id === e.id)) continue;
+    if (isNeverOffered(pool, e)) continue;
     listed.push({ e, rx: prescriptionFor(e, pool.drillPrescriptions?.[String(id)]) });
   }
   const groupPick = new Map<string, number>();

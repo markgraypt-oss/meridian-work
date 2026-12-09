@@ -19,6 +19,7 @@ import {
   tiersFromAssessment,
   rulesForAssessment,
   poolFromOutcome,
+  neverOfferFor,
   type FlaggingRules,
   type SubstitutionPool,
 } from "./programmeSubstitution";
@@ -278,6 +279,7 @@ export async function assessmentContextFor(userId: string, outcomeId: number, ou
   return {
     severity, logId, bodyPart, side, redFlags, responses, checks, tiers,
     rules: rulesForAssessment(outcome, tiers),
-    pool: poolFromOutcome(outcome),
+    // The coach's "never for this area" exercises ride along with the pool.
+    pool: { ...poolFromOutcome(outcome), neverOffer: neverOfferFor(bodyPart) },
   };
 }

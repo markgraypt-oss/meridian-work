@@ -113,6 +113,11 @@ if (Number.isNaN(port) || port <= 0) {
           import("./programmeAddedBlocks").then(({ removeDuplicateAddedBlocksOnce }) =>
             removeDuplicateAddedBlocksOnce(),
           ).catch((e: any) => logger.error({ e }, "[startup-migration] recovery block duplicates failed"));
+          // Knee and quadriceps recovery lists: the Spanish squat comes off
+          // both (the coach rates it too intense for a sore knee). Once per database.
+          import("./recoveryListFixes").then(({ removeSpanishSquatFromKneeListsOnce }) =>
+            removeSpanishSquatFromKneeListsOnce(),
+          ).catch((e: any) => logger.error({ e }, "[startup-migration] recovery lists (Spanish squat) failed"));
         });
     }).catch((e: any) => logger.error({ e }, "[startup-migration] startup migrations import failed"));
 

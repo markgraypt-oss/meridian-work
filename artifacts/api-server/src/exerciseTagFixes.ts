@@ -1,0 +1,93 @@
+/**
+ * One-time correction of movement tags in the exercise library.
+ *
+ * WHY. The body map pauses exercises by their movement tag. Twenty-two
+ * single-joint exercises carried the tag of a big compound lift, so a stop on
+ * that lift paused them too, which is the opposite of what the coach wants:
+ *
+ *   - hip abduction work (clamshells, side-lying abduction, banded walks, fire
+ *     hydrants) was tagged "Hip Hinge", so "hinging hurts" paused the very
+ *     glute work a sore knee or back should keep;
+ *   - leg curls were tagged "Squat" (or "Hip Hinge"), and band and machine
+ *     knee extensions were tagged "Squat".
+ *
+ * WHAT. Only tags the library already uses:
+ *   leg curls           -> "Knee Flexion"   (as Sliding Leg Curl and the machine curls already are)
+ *   knee extensions     -> "Knee Extension" (as Machine Single-Leg Extension already is)
+ *   hip abduction work  -> the wrong tag is removed, leaving none (as Clamshell
+ *                          and Banded Hip Abduction already are)
+ *   Side Plank Clamshell -> "Core Anti-Lateral Flexion" (it is a side plank)
+ *
+ * Each row is matched on id AND name, so a renamed or replaced exercise is left
+ * alone. No exercise is added or removed. Runs once (system_flags).
+ */
+import { pool } from "./db";
+
+const FLAG = 'exercise_movement_tag_fixes_v1';
+
+type Fix = { id: number; name: string; from: string; to: string | null };
+
+const FIXES: Fix[] = [
+  // Leg curls
+  { id: 98, name: 'Band Lying Leg Curl', from: 'Squat', to: 'Knee Flexion' },
+  { id: 801, name: 'Swiss Ball Leg Curl', from: 'Squat', to: 'Knee Flexion' },
+  { id: 806, name: 'Swiss Ball Single-Leg Curl', from: 'Squat', to: 'Knee Flexion' },
+  { id: 374, name: 'Eccentric Sliding Leg Curl Isometric', from: 'Squat', to: 'Knee Flexion' },
+  { id: 602, name: 'Partner Assisted Nordic Hamstring Curl', from: 'Squat', to: 'Knee Flexion' },
+  { id: 596, name: 'Nordic Hamstring Curl', from: 'Hip Hinge', to: 'Knee Flexion' },
+  // Knee extensions
+  { id: 1344, name: 'Terminal Knee Extension', from: 'Squat', to: 'Knee Extension' },
+  { id: 327, name: 'Down Dog Terminal Knee Extension', from: 'Squat', to: 'Knee Extension' },
+  { id: 1189, name: 'Mini Band Leg Extension', from: 'Squat', to: 'Knee Extension' },
+  { id: 555, name: 'Leg Extension Machine', from: 'Squat', to: 'Knee Extension' },
+  // Hip abduction and adduction work
+  { id: 1014, name: 'Banded Clamshell', from: 'Hip Hinge', to: null },
+  { id: 172, name: 'Banded Side-Lying Hip Abduction', from: 'Hip Hinge', to: null },
+  { id: 1259, name: 'Side-Lying Hip Abduction', from: 'Hip Hinge', to: null },
+  { id: 171, name: 'Banded Seated Hip Abduction', from: 'Hip Hinge', to: null },
+  { id: 53, name: 'Backward Lean Banded Hip Abduction', from: 'Hip Hinge', to: null },
+  { id: 1260, name: 'Side-Lying Hip Adduction', from: 'Hip Hinge', to: null },
+  { id: 152, name: 'Banded Fire Hydrants', from: 'Hip Hinge', to: null },
+  { id: 392, name: 'Fire Hydrant', from: 'Hip Hinge', to: null },
+  { id: 91, name: 'Band Lateral Walk', from: 'Hip Hinge', to: null },
+  { id: 125, name: 'Band Under Feet Lateral Walk', from: 'Hip Hinge', to: null },
+  { id: 44, name: 'Ankle Banded Lateral Walk', from: 'Hip Hinge', to: null },
+  { id: 1256, name: 'Side Plank Clamshell', from: 'Hip Hinge', to: 'Core Anti-Lateral Flexion' },
+];
+
+let ran = false;
+
+export async function applyExerciseTagFixesOnce(): Promise<void> {
+  if (ran) return;
+  ran = true;
+  try {
+    await pool.query(`CREATE TABLE IF NOT EXISTS system_flags (key text PRIMARY KEY, created_at timestamp DEFAULT now())`);
+    const seen = await pool.query(`SELECT 1 FROM system_flags WHERE key = $1 LIMIT 1`, [FLAG]);
+    if ((seen.rowCount ?? 0) > 0) return;
+
+    let changed = 0;
+    const missed: string[] = [];
+    for (const f of FIXES) {
+      const r = f.to
+        ? await pool.query(
+            `UPDATE exercise_library SET movement = array_replace(movement, $3::text, $4::text)
+              WHERE id = $1 AND name = $2 AND $3::text = ANY(movement) AND NOT ($4::text = ANY(movement))`,
+            [f.id, f.name, f.from, f.to],
+          )
+        : await pool.query(
+            `UPDATE exercise_library SET movement = array_remove(movement, $3::text)
+              WHERE id = $1 AND name = $2 AND $3::text = ANY(movement)`,
+            [f.id, f.name, f.from],
+          );
+      if ((r.rowCount ?? 0) > 0) changed++;
+      else missed.push(`${f.id} ${f.name}`);
+    }
+    console.log(`[startup-migration] exercise movement tags: ${changed} of ${FIXES.length} corrected${missed.length ? `; unchanged: ${missed.join(', ')}` : ''}`);
+    // Only flag it done when it found the exercises; otherwise try again next boot.
+    if (changed > 0) {
+      await pool.query(`INSERT INTO system_flags (key) VALUES ($1) ON CONFLICT (key) DO NOTHING`, [FLAG]);
+    }
+  } catch (e: any) {
+    console.error('[startup-migration] exercise movement tags failed:', e?.message || e);
+  }
+}

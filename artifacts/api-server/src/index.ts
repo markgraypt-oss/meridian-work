@@ -102,6 +102,17 @@ if (Number.isNaN(port) || port <= 0) {
           import("./lowerBackMcGill").then(({ applyLowerBackMcGillHoldsOnce }) =>
             applyLowerBackMcGillHoldsOnce(),
           ).catch((e: any) => logger.error({ e }, "[startup-migration] lower back McGill short holds failed"));
+          // Exercise library: single-joint exercises that carried a compound
+          // lift's movement tag (clamshells as "Hip Hinge", leg curls as
+          // "Squat"), so the body map paused them with the lift. Once per database.
+          import("./exerciseTagFixes").then(({ applyExerciseTagFixesOnce }) =>
+            applyExerciseTagFixesOnce(),
+          ).catch((e: any) => logger.error({ e }, "[startup-migration] exercise movement tags failed"));
+          // Recovery blocks: take out any added exercise a workout already had
+          // (Cat Cow twice in one warm-up). Once per database.
+          import("./programmeAddedBlocks").then(({ removeDuplicateAddedBlocksOnce }) =>
+            removeDuplicateAddedBlocksOnce(),
+          ).catch((e: any) => logger.error({ e }, "[startup-migration] recovery block duplicates failed"));
         });
     }).catch((e: any) => logger.error({ e }, "[startup-migration] startup migrations import failed"));
 

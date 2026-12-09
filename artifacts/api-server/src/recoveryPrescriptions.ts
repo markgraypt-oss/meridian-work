@@ -72,17 +72,24 @@ export interface Prescription {
   /** 'table' = this exercise has its own entry. 'type' = a default for its type. */
   basis: 'coach' | 'table' | 'type';
   /**
-   * Exercises that do the same job share a group ("knee-isometric": wall sit,
-   * Spanish squat, split squat hold). A recovery block takes only the first
-   * exercise of a group from the coach's list: nobody warms up with three
-   * 5 x 45 second quad holds.
+   * Exercises that load the same tissue share a group ("knee-isometric": wall
+   * sit, Spanish squat, split squat hold; "calf-loading": calf isometric, calf
+   * raises, heel drops). A recovery block takes ONE exercise from a group:
+   * nobody warms up with three 5 x 45 second quad holds, and a sore calf does
+   * not get an isometric, two calf raises and eccentric heel drops in one session.
    */
   group: string | null;
+  /**
+   * Which member of a group the block takes: the lowest rank on the coach's
+   * list wins, and the coach's order settles a tie. 0 is the gentlest stage
+   * (an isometric hold), higher is heavier loading through range.
+   */
+  rank: number;
   /** Where it sits in a warm-up: 0 soft tissue, 1 mobility, 2 stretch, 3 holds and activation. */
   stage: 0 | 1 | 2 | 3;
 }
 
-type Built = Omit<Prescription, 'source' | 'basis' | 'group' | 'stage'>;
+type Built = Omit<Prescription, 'source' | 'basis' | 'group' | 'rank' | 'stage'>;
 
 const EACH = ' each side';
 
@@ -131,6 +138,8 @@ interface Entry {
   rx: Built;
   source: string;
   group?: string;
+  /** See Prescription.rank. Left out = 0. */
+  rank?: number;
 }
 
 /** Most specific first: the first entry that matches wins. */
@@ -170,7 +179,8 @@ const TABLE: Entry[] = [
   { all: ['side', 'lying', 'external', 'rotation'], rx: reps(12, 2), source: 'P42' },
   { all: ['external', 'rotation', '90'], rx: reps(12, 2), source: 'P42' },
   { all: ['external', 'rotation', 'elbow', 'knee'], rx: reps(12, 2, true), source: 'P42 (dumbbell external rotation 2 x 12)' },
-  // Walk-outs have no dose in any source read so far: they take the low-load default and are logged.
+  // The coach's own dose (Mark, 9 Dec 2026): 2-3 sets of 6-8 each side. Two sets here, because this is a warm-up.
+  { all: ['external', 'rotation', 'walk'], rx: reps('6-8', 2, true), source: 'Coach (Mark, 9 Dec 2026: 2-3 sets x 6-8 each side)' },
   { all: ['external', 'rotation'], none: ['walk'], rx: reps('15 (hold the last rep 20 secs)', 3), source: 'P42; Dube 2024' },
   { all: ['scapular', 'protraction'], rx: reps(12, 2), source: 'MOB section 1 (serratus and scapular work 2-3 x 12-15)' },
   { all: ['thoracic', 'rotation'], rx: reps(8, 1, true), source: 'MOB section 5B (thoracic rotations 8-10 each side)' },
@@ -197,7 +207,10 @@ const TABLE: Entry[] = [
   { all: ['spanish', 'squat'], rx: hold(45, 5, false, 'About 70% effort. Rest 2 minutes between holds.', '2 min'), source: 'T2; Rio 2015', group: 'knee-isometric' },
   { all: ['split', 'squat', 'hold'], rx: hold(45, 5, false, 'On the sore side. About 70% effort. Rest 2 minutes between holds.', '2 min'), source: 'T2; Rio 2015', group: 'knee-isometric' },
   { all: ['isometric', 'knee', 'extension'], rx: hold(45, 5, false, 'About 70% effort. Rest 2 minutes between holds.', '2 min'), source: 'T2; Rio 2015', group: 'knee-isometric' },
-  { all: ['calf', 'isometric'], rx: hold(45, 5, false, 'On the sore side. A firm effort you can hold without pain building.'), source: 'T2 (Achilles evidence is weaker: O\'Neill 2019)' },
+  // Calf loading is staged (T2 section 7): the isometric is "prime" work and can
+  // sit in a warm-up; calf raises and heel drops are "load" work, done every
+  // other day as training. One of them per block, the isometric first.
+  { all: ['calf', 'isometric'], rx: hold(45, 5, false, 'On the sore side. A firm effort you can hold without pain building.'), source: 'T2 (Achilles evidence is weaker: O\'Neill 2019)', group: 'calf-loading', rank: 0 },
   { all: ['terminal', 'knee', 'extension'], rx: reps(12, 2, true), source: 'T2 section 4 (named, no dose given); Phase 1 pattern 2 x 10-15' },
   { all: ['leg', 'extension'], rx: reps(12, 2, true), source: 'T2 section 4 (named, no dose given); Phase 1 pattern 2 x 10-15' },
   { all: ['leg', 'curl'], rx: reps('15 (3 secs up, 3 secs down)', 3), source: 'HAM section 4a (Goom 2016: 3-4 sets from a 15 rep load, 3 s up and 3 s down)', group: 'leg-curl' },
@@ -207,9 +220,14 @@ const TABLE: Entry[] = [
   { all: ['hip', 'abduction'], rx: reps(12, 2, true), source: 'T2 section 4 (hip abductor work for knee pain, no dose given); Phase 1 pattern 2 x 10-15' },
 
   // ── Elbow and wrist ────────────────────────────────────────────────────────
+  // Forearm loading is staged too (TEN): isometric first, wrist curls through
+  // range later. One exercise for the extensors and one for the flexors per
+  // block, the isometric first.
+  { all: ['isometric', 'wrist', 'extension'], rx: hold(30, 4, false, 'On the sore side. Keep the effort below the point where it hurts.'), source: 'T2; Coombes 2016', group: 'wrist-extensor-loading', rank: 0 },
+  { all: ['isometric', 'wrist', 'flexion'], rx: hold(30, 4, false, 'On the sore side. Keep the effort below the point where it hurts.'), source: 'T2; Coombes 2016', group: 'wrist-flexor-loading', rank: 0 },
   { all: ['isometric', 'wrist'], rx: hold(30, 4, false, 'On the sore side. Keep the effort below the point where it hurts.'), source: 'T2; Coombes 2016' },
-  { all: ['wrist', 'extension'], none: ['eccentric'], rx: reps(12, 2, true, 'Slow and controlled.'), source: 'T2 section 3 (wrist curls and reverse curls 2-3 x 12-15, slow)' },
-  { all: ['wrist', 'flexion'], none: ['eccentric'], rx: reps(12, 2, true, 'Slow and controlled.'), source: 'T2 section 3 (wrist curls and reverse curls 2-3 x 12-15, slow)' },
+  { all: ['wrist', 'extension'], none: ['eccentric'], rx: reps(12, 2, true, 'Slow and controlled.'), source: 'T2 section 3 (wrist curls and reverse curls 2-3 x 12-15, slow)', group: 'wrist-extensor-loading', rank: 1 },
+  { all: ['wrist', 'flexion'], none: ['eccentric'], rx: reps(12, 2, true, 'Slow and controlled.'), source: 'T2 section 3 (wrist curls and reverse curls 2-3 x 12-15, slow)', group: 'wrist-flexor-loading', rank: 1 },
   { all: ['supination'], rx: reps(12, 2, true), source: 'T2 section 3 (pronation and supination 2-3 x 12)' },
   { all: ['tyler', 'twist'], rx: reps(15, 3, false, 'Lower for 4 seconds.'), source: 'T2 (Tyler 2010)' },
   { all: ['eccentric', 'wrist'], rx: reps(15, 3, false, 'Lower for 4 seconds.'), source: 'T2 (Tyler 2010)' },
@@ -219,14 +237,14 @@ const TABLE: Entry[] = [
   { all: ['heel', 'cord'], rx: reps(10, 2, true), source: 'P45 (banded ankle distraction 2 x 10 each side)' },
   { all: ['ankle', 'mobilisation'], rx: reps(10, 2, true), source: 'P45 (knee-to-wall mobilisation 2 x 10 each side)' },
   { all: ['ankle', 'mobilization'], rx: reps(10, 2, true), source: 'P45 (knee-to-wall mobilisation 2 x 10 each side)' },
-  { all: ['heel', 'drop'], rx: reps('15 (lower for 3 secs)', 3, false, 'On the sore side.'), source: 'T2 section 7 (Beyer 2015: 3 sets from a 15 rep load, slow)' },
-  { all: ['heel', 'raise'], rx: reps(12, 2, false, 'Full range. Lower for 3 seconds.'), source: 'P45' },
+  { all: ['heel', 'drop'], rx: reps('15 (lower for 3 secs)', 3, false, 'On the sore side.'), source: 'T2 section 7 (Beyer 2015: 3 sets from a 15 rep load, slow)', group: 'calf-loading', rank: 2 },
+  { all: ['heel', 'raise'], rx: reps(12, 2, false, 'Full range. Lower for 3 seconds.'), source: 'P45', group: 'calf-loading', rank: 1 },
   { all: ['plantarflexion', 'inversion'], rx: reps(12, 2, true), source: 'T2 section 5 (resisted ankle inversion named, no dose given); Phase 1 pattern 2 x 10-15' },
   { all: ['banded', 'tibialis', 'raise'], rx: reps(15, 2, true), source: 'P45' },
   { all: ['knee', 'to', 'wall'], rx: reps(10, 2, true), source: 'P45' },
   { all: ['calf', 'stretch'], rx: hold(30, 2, true), source: 'P45; ACSM' },
   { all: ['soleus', 'stretch'], rx: hold(30, 2, true), source: 'P45; ACSM' },
-  { all: ['calf', 'raise'], rx: reps(12, 2, false, 'Full range. Lower for 3 seconds.'), source: 'P45' },
+  { all: ['calf', 'raise'], rx: reps(12, 2, false, 'Full range. Lower for 3 seconds.'), source: 'P45', group: 'calf-loading', rank: 1 },
   { all: ['tibialis', 'raise'], rx: reps(15, 2), source: 'P45' },
   { all: ['deep', 'squat', 'hold'], rx: hold(30, 2), source: 'P45' },
   { all: ['toe', 'extension', 'stretch'], rx: hold(20, 2, true), source: 'P45' },
@@ -305,12 +323,12 @@ export function prescriptionFor(
   const entry = TABLE.find((en) => en.all.every((w) => hasWord(toks, w)) && !(en.none && en.none.some((w) => hasWord(toks, w))));
   if (coach && (coach.reps != null || coach.duration)) {
     const rx = fromCoach(coach);
-    return { ...rx, source: 'coach', basis: 'coach', group: entry?.group ?? null, stage: stageOf(exercise, toks, rx) };
+    return { ...rx, source: 'coach', basis: 'coach', group: entry?.group ?? null, rank: entry?.rank ?? 0, stage: stageOf(exercise, toks, rx) };
   }
   if (entry) {
-    return { ...entry.rx, source: entry.source, basis: 'table', group: entry.group ?? null, stage: stageOf(exercise, toks, entry.rx) };
+    return { ...entry.rx, source: entry.source, basis: 'table', group: entry.group ?? null, rank: entry.rank ?? 0, stage: stageOf(exercise, toks, entry.rx) };
   }
   const d = typeDefault(exercise, toks);
   console.warn(`[recovery-prescription] no entry for "${exercise.name}" (id ${exercise.id}); used the ${d.kind} default ${d.rx.summary}`);
-  return { ...d.rx, source: d.source, basis: 'type', group: null, stage: stageOf(exercise, toks, d.rx) };
+  return { ...d.rx, source: d.source, basis: 'type', group: null, rank: 0, stage: stageOf(exercise, toks, d.rx) };
 }

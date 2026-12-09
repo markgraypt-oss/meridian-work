@@ -511,19 +511,26 @@ export const MAX_RECOVERY_DRILLS = 5;
 export function recoveryDrillsFor(pool: SubstitutionPool, allExercises: ExerciseLike[]): RecoveryDrill[] {
   const byId = new Map(allExercises.map((e) => [e.id, e]));
   const out: RecoveryDrill[] = [];
-  // The coach's list, in the coach's order. Only the first exercise of each
-  // "same job" group is taken (one quad isometric, not three), up to the cap.
-  const taken: Array<{ drill: RecoveryDrill; stage: number; order: number }> = [];
-  const groupsUsed = new Set<string>();
+  // The coach's list, in the coach's order, up to the cap. Exercises that load
+  // the same tissue share a group and only ONE of a group is taken: the
+  // gentlest stage on the list (lowest rank), the coach's order settling a tie.
+  const listed: Array<{ e: ExerciseLike; rx: ReturnType<typeof prescriptionFor> }> = [];
   for (const id of pool.substituteExerciseIds) {
-    if (taken.length >= MAX_RECOVERY_DRILLS) break;
     const e = byId.get(id);
-    if (!e || taken.some((t) => t.drill.exerciseLibraryId === e.id)) continue;
-    const rx = prescriptionFor(e, pool.drillPrescriptions?.[String(id)]);
-    if (rx.group) {
-      if (groupsUsed.has(rx.group)) continue;
-      groupsUsed.add(rx.group);
-    }
+    if (!e || listed.some((l) => l.e.id === e.id)) continue;
+    listed.push({ e, rx: prescriptionFor(e, pool.drillPrescriptions?.[String(id)]) });
+  }
+  const groupPick = new Map<string, number>();
+  for (const l of listed) {
+    if (!l.rx.group) continue;
+    const current = groupPick.get(l.rx.group);
+    const currentRank = current == null ? Infinity : listed.find((x) => x.e.id === current)!.rx.rank;
+    if (l.rx.rank < currentRank) groupPick.set(l.rx.group, l.e.id);
+  }
+  const taken: Array<{ drill: RecoveryDrill; stage: number; order: number }> = [];
+  for (const { e, rx } of listed) {
+    if (taken.length >= MAX_RECOVERY_DRILLS) break;
+    if (rx.group && groupPick.get(rx.group) !== e.id) continue;
     taken.push({
       stage: rx.stage,
       order: taken.length,

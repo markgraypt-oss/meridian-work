@@ -16,6 +16,11 @@
  * modification record, so they can be taken out again. The shared programme
  * template is never touched.
  *
+ * NO DUPLICATES. A recovery exercise is not added to a workout that already
+ * has that exercise anywhere in it (a warm-up that already has Cat Cow does
+ * not get Cat Cow a second time), or that is getting it as a swap in the same
+ * set of changes. Matched on the library id and on the exercise name.
+ *
  * Everything here is best-effort: a failure leaves the member's programme
  * exactly as it was and is logged, never thrown.
  */
@@ -37,16 +42,24 @@ async function ensureTable(): Promise<void> {
   ensured = true;
 }
 
+/** "Cat-Cow", "Cat Cow" and "cat cow " are the same exercise. */
+function nameKey(name: string | null | undefined): string {
+  return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
 /**
  * Add the recovery drills to every copy of the given template workouts in this
  * enrolment. One single-exercise block per drill, in the warm-up section, after
- * whatever warm-up is already there.
+ * whatever warm-up is already there. A drill the workout already contains is
+ * left out of that workout.
  */
 export async function addRecoveryBlocks(opts: {
   modificationRecordId: number;
   enrollmentId: number;
   templateWorkoutIds: number[];
   drills: RecoveryDrill[];
+  /** Exercises being swapped INTO a workout by the same set of changes, by template workout. */
+  swappedIn?: Array<{ templateWorkoutId: number; exerciseLibraryId: number }>;
 }): Promise<{ workouts: number; blocks: number }> {
   const { modificationRecordId, enrollmentId, drills } = opts;
   const templateWorkoutIds = Array.from(new Set(opts.templateWorkoutIds.filter((n) => Number.isInteger(n))));
@@ -58,7 +71,7 @@ export async function addRecoveryBlocks(opts: {
     await client.query('BEGIN');
 
     const ew = await client.query(
-      `SELECT id FROM enrollment_workouts
+      `SELECT id, template_workout_id FROM enrollment_workouts
         WHERE enrollment_id = $1 AND template_workout_id = ANY($2::int[])`,
       [enrollmentId, templateWorkoutIds],
     );
@@ -66,6 +79,32 @@ export async function addRecoveryBlocks(opts: {
     if (workoutIds.length === 0) {
       await client.query('ROLLBACK');
       return { workouts: 0, blocks: 0 };
+    }
+
+    // What each workout already contains, so nothing is added twice.
+    const hasId = new Map<number, Set<number>>();
+    const hasName = new Map<number, Set<string>>();
+    for (const wid of workoutIds) { hasId.set(wid, new Set()); hasName.set(wid, new Set()); }
+    const present = await client.query(
+      `SELECT ewb.enrollment_workout_id AS wid, ebe.exercise_library_id AS lib, el.name AS name
+         FROM enrollment_block_exercises ebe
+         JOIN enrollment_workout_blocks ewb ON ewb.id = ebe.enrollment_block_id
+         LEFT JOIN exercise_library el ON el.id = ebe.exercise_library_id
+        WHERE ewb.enrollment_workout_id = ANY($1::int[])`,
+      [workoutIds],
+    );
+    for (const r of present.rows) {
+      if (r.lib != null) hasId.get(r.wid)?.add(Number(r.lib));
+      if (r.name) hasName.get(r.wid)?.add(nameKey(r.name));
+    }
+    const swapsByTemplate = new Map<number, Set<number>>();
+    for (const sw of opts.swappedIn || []) {
+      if (!Number.isInteger(sw.templateWorkoutId) || !Number.isInteger(sw.exerciseLibraryId)) continue;
+      if (!swapsByTemplate.has(sw.templateWorkoutId)) swapsByTemplate.set(sw.templateWorkoutId, new Set());
+      swapsByTemplate.get(sw.templateWorkoutId)!.add(sw.exerciseLibraryId);
+    }
+    for (const r of ew.rows) {
+      for (const lib of swapsByTemplate.get(Number(r.template_workout_id)) || []) hasId.get(r.id)?.add(lib);
     }
 
     // Where the existing warm-up ends in each workout.
@@ -80,16 +119,20 @@ export async function addRecoveryBlocks(opts: {
     for (const r of mp.rows) maxPos.set(r.id, Number(r.pos));
 
     let blocks = 0;
+    let skipped = 0;
     for (const wid of workoutIds) {
-      const base = (maxPos.get(wid) ?? -1) + 1;
-      for (let i = 0; i < drills.length; i++) {
-        const d = drills[i];
+      let position = (maxPos.get(wid) ?? -1) + 1;
+      for (const d of drills) {
+        if (hasId.get(wid)?.has(d.exerciseLibraryId) || hasName.get(wid)?.has(nameKey(d.name))) {
+          skipped++;
+          continue;
+        }
         const b = await client.query(
           `INSERT INTO enrollment_workout_blocks
              (enrollment_workout_id, template_block_id, section, block_type, position, rest, rounds, rest_after_round)
            VALUES ($1, NULL, 'warmup', 'single', $2, $3, NULL, NULL)
            RETURNING id`,
-          [wid, base + i, d.rest],
+          [wid, position++, d.rest],
         );
         const blockId: number = b.rows[0].id;
         await client.query(
@@ -108,6 +151,7 @@ export async function addRecoveryBlocks(opts: {
     }
 
     await client.query('COMMIT');
+    if (skipped > 0) console.log(`[added-blocks] record ${modificationRecordId}: ${blocks} added, ${skipped} left out (already in the workout)`);
     return { workouts: workoutIds.length, blocks };
   } catch (e: any) {
     try { await client.query('ROLLBACK'); } catch { /* nothing to roll back */ }
@@ -138,5 +182,45 @@ export async function removeAddedBlocks(modificationRecordIds: number[]): Promis
   } catch (e: any) {
     console.error('[added-blocks] remove failed:', e?.message || e);
     return 0;
+  }
+}
+
+/**
+ * One-time tidy-up. Before the no-duplicates rule above, a recovery exercise
+ * could be added to a workout that already had it (Cat Cow twice in a warm-up).
+ * This takes out every ADDED block whose exercise the workout also has in a
+ * block of its own. The workout's own exercise is never touched.
+ */
+const DEDUPE_FLAG = 'recovery_block_duplicates_removed_v1';
+let dedupeRan = false;
+
+export async function removeDuplicateAddedBlocksOnce(): Promise<void> {
+  if (dedupeRan) return;
+  dedupeRan = true;
+  try {
+    await pool.query(`CREATE TABLE IF NOT EXISTS system_flags (key text PRIMARY KEY, created_at timestamp DEFAULT now())`);
+    const seen = await pool.query(`SELECT 1 FROM system_flags WHERE key = $1 LIMIT 1`, [DEDUPE_FLAG]);
+    if ((seen.rowCount ?? 0) > 0) return;
+    await ensureTable();
+
+    const dup = await pool.query(
+      `SELECT DISTINCT pab.enrollment_block_id AS id
+         FROM programme_added_blocks pab
+         JOIN enrollment_workout_blocks ab ON ab.id = pab.enrollment_block_id
+         JOIN enrollment_block_exercises ae ON ae.enrollment_block_id = ab.id
+         JOIN enrollment_workout_blocks ob ON ob.enrollment_workout_id = ab.enrollment_workout_id AND ob.id <> ab.id
+         JOIN enrollment_block_exercises oe ON oe.enrollment_block_id = ob.id AND oe.exercise_library_id = ae.exercise_library_id
+        WHERE NOT EXISTS (SELECT 1 FROM programme_added_blocks x WHERE x.enrollment_block_id = ob.id)`,
+    );
+    const blockIds: number[] = dup.rows.map((r: any) => r.id);
+    if (blockIds.length > 0) {
+      await pool.query(`DELETE FROM enrollment_block_exercises WHERE enrollment_block_id = ANY($1::int[])`, [blockIds]);
+      await pool.query(`DELETE FROM enrollment_workout_blocks WHERE id = ANY($1::int[])`, [blockIds]);
+      await pool.query(`DELETE FROM programme_added_blocks WHERE enrollment_block_id = ANY($1::int[])`, [blockIds]);
+    }
+    console.log(`[startup-migration] recovery block duplicates: ${blockIds.length} added block(s) removed`);
+    await pool.query(`INSERT INTO system_flags (key) VALUES ($1) ON CONFLICT (key) DO NOTHING`, [DEDUPE_FLAG]);
+  } catch (e: any) {
+    console.error('[startup-migration] recovery block duplicates failed:', e?.message || e);
   }
 }

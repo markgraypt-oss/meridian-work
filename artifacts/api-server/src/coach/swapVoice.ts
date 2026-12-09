@@ -26,6 +26,8 @@ import { COACH_VOICE } from "./coachPersona";
  */
 
 const MAX_PAIRS_PER_CALL = 12;
+/** Upper bound on calls for one screen. Anything past it keeps the engine's line this time and is written on the next view. */
+const MAX_CALLS = 6;
 
 /**
  * Rewriting one sentence does not need a frontier model, and the wrapper's
@@ -110,9 +112,11 @@ export async function getSwapLines(pairs: SwapPair[]): Promise<Map<string, strin
   const misses = unique.filter(p => !out.has(keyOf(p)));
   if (misses.length === 0) return out;
 
-  // 2. One call for everything still missing. Capped, because a user with a
-  //    dozen unseen swaps is already an outlier and the rest fall back cleanly.
-  const batch = misses.slice(0, MAX_PAIRS_PER_CALL);
+  // 2. Twelve pairs to a call, and every missing pair gets a call (up to
+  //    MAX_CALLS). It used to stop after the first twelve, so the rest of the
+  //    screen showed one generic line under every exercise.
+  let written = 0;
+  const voiceBatch = async (batch: SwapPair[], model: { provider?: string; model?: string }): Promise<void> => {
 
   const prompt = `${COACH_VOICE}
 
@@ -138,7 +142,7 @@ ${batch.map((p, i) => `${i + 1}. id ${p.originalExerciseId} -> ${p.substituteExe
 Return JSON only:
 {"lines":[{"originalExerciseId":number,"substituteExerciseId":number,"line":string}]}`;
 
-  try {
+    try {
     const result = await aiCall({
       feature: "swap_voice",
       prompt,
@@ -146,7 +150,7 @@ Return JSON only:
       maxTokens: 60 * batch.length + 120,
       temperature: 0.6,
       timeoutMs: 12_000,
-      ...(await modelOverride()),
+      ...model,
     });
 
     const lines = result.data?.lines || [];
@@ -178,14 +182,23 @@ Return JSON only:
         .catch((e: any) => console.error("[swap-voice] cache write failed:", e?.message || e));
     }
 
-    console.log(
-      `[swap-voice] ${unique.length} pairs: ${unique.length - misses.length} cached, ` +
-      `${toPersist.length} written, ${misses.length - toPersist.length} fell back`,
-    );
-  } catch (e: any) {
-    // Silent by design. The caller already has a correct line for every pair.
-    console.error("[swap-voice] generation failed, using factual lines:", e?.message || e);
+      written += toPersist.length;
+    } catch (e: any) {
+      // Silent by design. The caller already has a correct line for every pair.
+      console.error("[swap-voice] batch failed, using factual lines for it:", e?.message || e);
+    }
+  };
+
+  const batches: SwapPair[][] = [];
+  for (let b = 0; b < misses.length && batches.length < MAX_CALLS; b += MAX_PAIRS_PER_CALL) {
+    batches.push(misses.slice(b, b + MAX_PAIRS_PER_CALL));
   }
+  const model = await modelOverride();
+  await Promise.all(batches.map((batch) => voiceBatch(batch, model)));
+  console.log(
+    `[swap-voice] ${unique.length} pairs: ${unique.length - misses.length} cached, ` +
+    `${written} written, ${misses.length - written} fell back`,
+  );
 
   return out;
 }

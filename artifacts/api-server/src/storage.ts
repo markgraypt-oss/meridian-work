@@ -422,6 +422,23 @@ import {
 import { db, pool } from "./db";
 import { calculateServerWorkoutDuration } from "./workoutDuration";
 import { describeSets } from "./programmeReduction";
+import { removeAddedBlocks } from "./programmeAddedBlocks";
+
+/**
+ * The programme slot a workout exercise came from, or null when it has none.
+ *
+ * Body-map swaps, pauses and reductions are stored against the TEMPLATE slot id.
+ * A row from a member's own copy carries that id in templateExerciseId. A row
+ * the member added themselves, or one a recovery block added, has no template
+ * slot, and must never be matched by its own row id: that id is from a
+ * different table, so a match would be a coincidence that hides or swaps the
+ * wrong exercise. Only a legacy template row (no enrollmentBlockId) uses `id`.
+ */
+function templateSlotKey(exercise: any): number | null {
+  if (exercise?.templateExerciseId != null) return exercise.templateExerciseId;
+  if (exercise?.enrollmentBlockId != null) return null;
+  return exercise?.id ?? null;
+}
 import { eq, ne, desc, and, ilike, or, gte, lte, inArray, lt, gt, asc, sql, isNull, isNotNull, aliasedTable, type SQL } from "drizzle-orm";
 
 // One row of the Burnout Index "Monthly Trend Log": a whole month, not a sample
@@ -3431,9 +3448,9 @@ export class DatabaseStorage implements IStorage {
         blocks = blocks.map(block => ({
           ...block,
           exercises: (block.exercises || []).map((exercise: any) => {
-            // Check by templateExerciseId (the original programme_block_exercise id)
-            const exerciseKey = exercise.templateExerciseId || exercise.id;
-            const sub = substitutions.get(exerciseKey);
+            // Check by the template slot (the original programme_block_exercise id)
+            const exerciseKey = templateSlotKey(exercise);
+            const sub = exerciseKey == null ? undefined : substitutions.get(exerciseKey);
             if (sub) {
               return {
                 ...exercise,
@@ -3457,7 +3474,10 @@ export class DatabaseStorage implements IStorage {
       if (rested.size > 0) {
         blocks = blocks.map(block => ({
           ...block,
-          exercises: (block.exercises || []).filter((exercise: any) => !rested.has(exercise.templateExerciseId || exercise.id)),
+          exercises: (block.exercises || []).filter((exercise: any) => {
+            const key = templateSlotKey(exercise);
+            return key == null || !rested.has(key);
+          }),
         }));
       }
 
@@ -3468,7 +3488,8 @@ export class DatabaseStorage implements IStorage {
         blocks = blocks.map(block => ({
           ...block,
           exercises: (block.exercises || []).map((exercise: any) => {
-            const red = reductions.get(exercise.templateExerciseId || exercise.id);
+            const redKey = templateSlotKey(exercise);
+            const red = redKey == null ? undefined : reductions.get(redKey);
             if (!red) return exercise;
             return {
               ...exercise,
@@ -9304,6 +9325,8 @@ export class DatabaseStorage implements IStorage {
         eq(programmeModificationRecords.id, recordId),
         isNull(programmeModificationRecords.clearedAt)
       ));
+    // The record is closed: take its recovery block back out of the workouts.
+    await removeAddedBlocks([recordId]);
   }
 
   // Step 5: Mark a modification record as cleared by reassessment
@@ -9313,7 +9336,7 @@ export class DatabaseStorage implements IStorage {
     const mainEnrollment = enrollments.find(e => e.programType === 'main' && e.status === 'active');
     if (!mainEnrollment) return;
 
-    await db.update(programmeModificationRecords)
+    const cleared = await db.update(programmeModificationRecords)
       .set({ 
         clearedAt: new Date(),
         clearedByBodyMapLogId: bodyMapLogId,
@@ -9325,7 +9348,10 @@ export class DatabaseStorage implements IStorage {
         eq(programmeModificationRecords.matchedOutcomeId, matchedOutcomeId),
         eq(programmeModificationRecords.status, 'accepted'),
         isNull(programmeModificationRecords.clearedAt)
-      ));
+      ))
+      .returning({ id: programmeModificationRecords.id });
+    // The records are closed: take their recovery blocks back out of the workouts.
+    await removeAddedBlocks(cleared.map((r) => r.id));
   }
 
   // Get programme workout blocks with user-specific substitutions applied
@@ -9358,7 +9384,10 @@ export class DatabaseStorage implements IStorage {
     if (rested.size > 0) {
       blocks = blocks.map(block => ({
         ...block,
-        exercises: (block.exercises || []).filter((exercise: any) => !rested.has(exercise.templateExerciseId || exercise.id)),
+        exercises: (block.exercises || []).filter((exercise: any) => {
+          const key = templateSlotKey(exercise);
+          return key == null || !rested.has(key);
+        }),
       }));
     }
     
@@ -9371,8 +9400,8 @@ export class DatabaseStorage implements IStorage {
       ...block,
       exercises: block.exercises.map((exercise: any) => {
         // For snapshot data, check by templateExerciseId; for template data, check by id
-        const exerciseKey = exercise.templateExerciseId || exercise.id;
-        const sub = substitutions.get(exerciseKey);
+        const exerciseKey = templateSlotKey(exercise);
+        const sub = exerciseKey == null ? undefined : substitutions.get(exerciseKey);
         if (sub) {
           return {
             ...exercise,

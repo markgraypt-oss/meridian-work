@@ -446,6 +446,17 @@ export const SELF_HEAL_DDL: string[] = [
    )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS exercise_swap_judgements_uq
      ON exercise_swap_judgements (outcome_id, original_exercise_id, answers_hash, candidates_hash)`,
+  // Body map, 9 Dec 2026: which blocks a modification record added to a member's
+  // own copy of a workout (the recovery block), so they can be removed again.
+  `CREATE TABLE IF NOT EXISTS programme_added_blocks (
+     id serial PRIMARY KEY,
+     modification_record_id integer NOT NULL,
+     enrollment_block_id integer NOT NULL,
+     kind text NOT NULL DEFAULT 'recovery',
+     created_at timestamp DEFAULT now()
+   )`,
+  `CREATE INDEX IF NOT EXISTS programme_added_blocks_record_idx
+     ON programme_added_blocks (modification_record_id)`,
   `ALTER TABLE users ADD COLUMN IF NOT EXISTS last_celebrated_streak_milestone integer DEFAULT 0`,
   `ALTER TABLE workday_desk_setups ADD COLUMN IF NOT EXISTS mux_playback_id text`,
   `ALTER TABLE workday_desk_setups ADD COLUMN IF NOT EXISTS aspect_ratio text DEFAULT '3:4'`,

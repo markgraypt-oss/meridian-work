@@ -590,7 +590,8 @@ const uploadDoc = multer({
 import { computeBurnoutScore } from '../burnoutEngine';
 import { computeCyclePhase } from '../cyclePhase';
 import { normalizeSex } from '../coach/lifeStage';
-import { rulesFromOutcome, poolFromOutcome, hasAnyCriteria, evaluateFlag, rankSubstitutes } from '../programmeSubstitution';
+import { rulesFromOutcome, poolFromOutcome, hasAnyCriteria, evaluateFlag, rankSubstitutes, recoveryDrillsFor } from '../programmeSubstitution';
+import { addRecoveryBlocks, removeAddedBlocks } from '../programmeAddedBlocks';
 import { assessmentContextFor, resolveChecksForUser, RED_FLAGS, MOVEMENT_RESPONSES } from '../bodyMapChecks';
 import { buildReduction } from '../programmeReduction';
 import { trackCalibrationEvent, trackRecoveryModeActivation, generateCalibrationReport, getLevel as getBurnoutLevel, writePhysiologicalSnapshot } from '../burnoutCalibration';
@@ -5920,6 +5921,29 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
         const existingBlocks = await db.select().from(enrollmentWorkoutBlocks)
           .where(eq(enrollmentWorkoutBlocks.enrollmentWorkoutId, ewId));
+
+        // Remember which programme slot each exercise came from BEFORE the rows
+        // are rewritten. Saving an edit used to drop that link, after which
+        // body-map swaps, pauses and reductions could no longer find the
+        // exercise in this workout. Matched by exercise, in order.
+        const slotsByExercise = new Map<number, number[]>();
+        if (existingBlocks.length > 0) {
+          const priorRows = await db
+            .select({
+              templateExerciseId: enrollmentBlockExercises.templateExerciseId,
+              exerciseLibraryId: enrollmentBlockExercises.exerciseLibraryId,
+            })
+            .from(enrollmentBlockExercises)
+            .where(inArray(enrollmentBlockExercises.enrollmentBlockId, existingBlocks.map((b: any) => b.id)))
+            .orderBy(enrollmentBlockExercises.id);
+          for (const r of priorRows) {
+            if (r.templateExerciseId == null || r.exerciseLibraryId == null) continue;
+            const list = slotsByExercise.get(r.exerciseLibraryId) || [];
+            list.push(r.templateExerciseId);
+            slotsByExercise.set(r.exerciseLibraryId, list);
+          }
+        }
+
         for (const eb of existingBlocks) {
           await db.delete(enrollmentBlockExercises).where(eq(enrollmentBlockExercises.enrollmentBlockId, eb.id));
         }
@@ -5934,8 +5958,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
             if (b.exercises && Array.isArray(b.exercises)) {
               for (let eIdx = 0; eIdx < b.exercises.length; eIdx++) {
                 const ex = b.exercises[eIdx];
+                const carriedSlot = ex.exerciseLibraryId
+                  ? (slotsByExercise.get(Number(ex.exerciseLibraryId))?.shift() ?? null)
+                  : null;
                 await db.insert(enrollmentBlockExercises)
-                  .values({ enrollmentBlockId: newBlock.id, exerciseLibraryId: ex.exerciseLibraryId || null, position: eIdx, sets: ex.sets || [], durationType: ex.durationType || null, tempo: ex.tempo || null, load: ex.load || null, notes: ex.notes || null });
+                  .values({ enrollmentBlockId: newBlock.id, templateExerciseId: carriedSlot, exerciseLibraryId: ex.exerciseLibraryId || null, position: eIdx, sets: ex.sets || [], durationType: ex.durationType || null, tempo: ex.tempo || null, load: ex.load || null, notes: ex.notes || null });
               }
             }
           }
@@ -9562,6 +9589,10 @@ Rules:
         sets?: any;
       }> = [];
 
+      // Workouts that hold at least one stopped exercise: the recovery block is
+      // offered for these, once per workout.
+      const stopWorkoutIds = new Set<number>();
+
       // Flagging now runs through evaluateFlag() in ../programmeSubstitution, so
       // the rule semantics live in exactly one place.
       if (hasAnyCriteria(rules)) for (const workout of week1Workouts) {
@@ -9581,6 +9612,7 @@ Rules:
 
             const flag = evaluateFlag(exercise as any, rules);
             if (!flag.flagged) continue;
+            if (flag.tier === 'stop') stopWorkoutIds.add(workout.id);
 
             flaggedExercises.push({
               exerciseInstanceId: blockExercise.id,
@@ -9714,7 +9746,10 @@ Rules:
           // nothing — the rules cleared these, and a member can still choose.
           if (reordered.length === 0) continue;
           g.substitutes = reordered;
-          g.judged = true;
+          // Only "picked from your answers" when the member actually answered
+          // the movement questions. At 9-10 or with a warning sign those
+          // questions are skipped, so there are no answers to pick from.
+          g.judged = ctx.tiers.source === 'responses';
           g.judgeDropped = v.dropped;
           if (v.why) g.judgeWhy = v.why;
           // No swap left for a go-easier whose reduction exists: recommend it.
@@ -9788,10 +9823,27 @@ Rules:
       ctx.tiers.easier.forEach((p) => addExplain(p, 'easier'));
       for (const r of patternExplain) r.examples = r.examples.slice(0, 3);
 
+      // The coach's recovery exercises for the area, offered ONCE per workout as
+      // a short block at the end of the warm-up. They are no longer offered as
+      // replacements for individual stopped exercises.
+      const recoveryDrills = stopWorkoutIds.size > 0 ? recoveryDrillsFor(pool, allExercises as any[]) : [];
+      const recoveryBlock = recoveryDrills.length > 0 ? {
+        workoutCount: stopWorkoutIds.size,
+        note: pool.coachingNote ?? null,
+        exercises: recoveryDrills.map((d) => ({
+          id: d.exerciseLibraryId,
+          name: d.name,
+          imageUrl: d.imageUrl,
+          summary: d.summary,
+          notes: d.notes,
+        })),
+      } : null;
+
       return res.json({
         // Per-instance rows, unchanged shape, so an older app build keeps working.
         flaggedExercises,
         patternExplain,
+        recoveryBlock,
         // One row per exercise with its own ranked substitutes. What the app uses now.
         flaggedGroups,
         // Curated pool only. Older builds read this; newer ones read group.substitutes.
@@ -9822,7 +9874,7 @@ Rules:
   app.post('/api/programme-modifications/accept', isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
-      const { outcomeId, bodyMapLogId, selections, enrollmentId } = req.body;
+      const { outcomeId, bodyMapLogId, selections, enrollmentId, addRecoveryBlock } = req.body;
       
       if (!outcomeId) {
         return res.status(400).json({ message: "Outcome ID is required" });
@@ -9883,6 +9935,10 @@ Rules:
         await db.update(programmeModificationRecords)
           .set({ clearedAt: new Date(), updatedAt: new Date() })
           .where(inArray(programmeModificationRecords.id, existingRecordIds));
+
+        // ...and take their recovery blocks back out, so a second assessment
+        // never leaves two blocks in the same workout.
+        await removeAddedBlocks(existingRecordIds);
       }
 
       // Create the modification record
@@ -10212,6 +10268,26 @@ Rules:
         await db.insert(exerciseSubstitutionMappings).values(pendingRows);
       }
 
+      // The recovery block: the coach's recovery exercises, once per workout
+      // that holds a stopped exercise, at the end of its warm-up. Only when the
+      // member asked for it AND at least one change was applied, so the record
+      // always has something to restore and the block always has a way out.
+      let recoveryWorkouts = 0;
+      if (addRecoveryBlock === true && substitutionsApplied > 0) {
+        const stopWorkoutIds = Array.from(new Set(
+          Array.from(slotMap.values())
+            .filter((slot) => slot.isFlagged && slot.tier === 'stop')
+            .map((slot) => slot.workoutId),
+        ));
+        const added = await addRecoveryBlocks({
+          modificationRecordId: recordId,
+          enrollmentId: targetEnrollment.id,
+          templateWorkoutIds: stopWorkoutIds,
+          drills: recoveryDrillsFor(pool, allExercises as any[]),
+        });
+        recoveryWorkouts = added.workouts;
+      }
+
       // Update the modification record with counts
       await db.update(programmeModificationRecords)
         .set({ 
@@ -10227,6 +10303,7 @@ Rules:
         success: true,
         substitutionsApplied,
         substitutionsFailed,
+        recoveryWorkouts,
         modificationRecordId: recordId,
       });
     } catch (error) {

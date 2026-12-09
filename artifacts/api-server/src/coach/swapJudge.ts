@@ -23,13 +23,17 @@ import type { MovementCheck, MovementResponse } from "../programmeSubstitution";
  * reach the screen. If it removes everything, the app's own fallbacks (rest,
  * fewer sets) apply. Any failure or timeout leaves the engine's order intact.
  *
- * COST. One call per assessment, for every flagged exercise at once. The
+ * COST. Flagged exercises are judged twelve to a call, and every one of them is
+ * judged: the list used to be cut off at twelve, so exercise thirteen onwards
+ * kept the engine's order and the screen changed its mind halfway down. The
  * verdict is cached on (outcome, exercise, the answers, the candidate set), so
  * a member re-running the same assessment, or another member with the same
  * answers, pays nothing.
  */
 
 const MAX_GROUPS_PER_CALL = 12;
+/** Upper bound on calls for one assessment. 8 x 12 = 96 exercises, far past any real programme. */
+const MAX_CALLS = 8;
 const MAX_CANDIDATES = 8;
 
 /** Reasoning over a shortlist wants a capable model, not the cheapest. Haiku
@@ -164,7 +168,6 @@ export async function judgeSwaps(groups: JudgeGroup[], assessment: JudgeAssessme
   }
   if (misses.length === 0) return out;
 
-  const batch = misses.slice(0, MAX_GROUPS_PER_CALL);
 
   const system = [
 `You are the strength coach behind MeridianWork, reviewing exercise swaps for a member who has reported pain. A rules engine has already produced, for each flagged exercise, a shortlist of replacements that are safe by its rules. Your job is the judgement the rules cannot make: given how this member says each movement FEELS, which of the shortlist would you actually put first, and is there anything on it you would not offer at all.
@@ -175,7 +178,6 @@ HOW TO JUDGE:
 - Read the member's answers. A movement they called "painful" should steer you away from replacements that load the same joint the same way, even if the tag is different. A movement they called "fine" is a safe direction to lean.
 - Higher pain scores and any red flag mean be more conservative: prefer supported, lighter, shorter-range, lower-skill options first.
 - Prefer a replacement that keeps the same muscle and purpose as the original (a row for a row), so the programme still does its job.
-- For a STOPPED movement the shortlist is the coach's recovery work; order it from gentlest to most demanding for THIS member's answers.
 - Drop something only when you would not offer it to this member today. Do not drop for style reasons. If everything is reasonable, drop nothing.
 - Prefer common, easy-to-set-up exercises over exotic ones when they are otherwise equal.
 
@@ -185,6 +187,8 @@ Return JSON only:
 {"verdicts":[{"exerciseId":number,"order":[number,...],"dropped":[{"id":number,"why":string}],"why":string|null}]}`,
   ];
 
+  let judged = 0;
+  const judgeBatch = async (batch: JudgeGroup[], model: { provider?: string; model?: string }): Promise<void> => {
   const prompt = `MEMBER'S ASSESSMENT
 ${describeAnswers(assessment)}
 
@@ -203,7 +207,7 @@ ${batch.map((g, i) => {
 ${g.candidates.map(c => `     id ${c.id}: ${c.name} - ${c.movementPatterns.join(', ') || 'no pattern'}; ${c.equipment.join(', ') || 'bodyweight'}${c.source === 'curated' ? '; coach-curated recovery work' : ''}. ${c.reason}`).join('\n')}`;
   }).join('\n\n')}`;
 
-  try {
+    try {
     const result = await aiCall({
       feature: 'swap_judge',
       system,
@@ -212,7 +216,7 @@ ${g.candidates.map(c => `     id ${c.id}: ${c.name} - ${c.movementPatterns.join(
       maxTokens: 160 * batch.length + 200,
       temperature: 0.2,
       timeoutMs: 15_000,
-      ...(await modelOverride()),
+      ...model,
     });
 
     const verdicts = result.data?.verdicts || [];
@@ -243,9 +247,18 @@ ${g.candidates.map(c => `     id ${c.id}: ${c.name} - ${c.movementPatterns.join(
         .onConflictDoNothing()
         .catch((e: any) => console.error('[swap-judge] cache write failed:', e?.message || e));
     }
-    console.log(`[swap-judge] ${judgeable.length} groups: ${judgeable.length - misses.length} cached, ${toPersist.length} judged, ${misses.length - toPersist.length} fell back`);
-  } catch (e: any) {
-    console.error('[swap-judge] failed, engine order kept:', e?.message || e);
+      judged += toPersist.length;
+    } catch (e: any) {
+      console.error('[swap-judge] batch failed, engine order kept for it:', e?.message || e);
+    }
+  };
+
+  const batches: JudgeGroup[][] = [];
+  for (let b = 0; b < misses.length && batches.length < MAX_CALLS; b += MAX_GROUPS_PER_CALL) {
+    batches.push(misses.slice(b, b + MAX_GROUPS_PER_CALL));
   }
+  const model = await modelOverride();
+  await Promise.all(batches.map((batch) => judgeBatch(batch, model)));
+  console.log(`[swap-judge] ${judgeable.length} groups: ${judgeable.length - misses.length} cached, ${judged} judged, ${misses.length - judged} fell back`);
   return out;
 }

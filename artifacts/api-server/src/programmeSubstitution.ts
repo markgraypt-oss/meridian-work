@@ -5,8 +5,10 @@
  *
  * An assessment produces two lists of movement patterns for the sore area:
  *
- *   STOP       — nothing in this pattern this week. The slot is filled with a
- *                recovery exercise the coach picked for the area, or rested.
+ *   STOP       — nothing in this pattern this week. The slot is PAUSED. The
+ *                coach's recovery exercises for the area are not slot fillers:
+ *                they go into each affected workout ONCE, as a short block at
+ *                the end of the warm-up (see recoveryDrillsFor below).
  *   GO EASIER  — same movement, same side, same muscle, one step easier.
  *                If the library has no easier version, the exercise is
  *                reduced (fewer sets/reps) rather than swapped for something
@@ -14,11 +16,13 @@
  *
  * A substitute is therefore never "any exercise from a list". For GO EASIER it
  * is the closest thing to what the athlete was already doing, one notch down.
- * For STOP it is only ever the coach's own recovery work. There is no third
- * source: "allowed patterns" (train legs instead of pressing) is gone, because
- * a programme already has leg work and nobody with a sore shoulder needs a
- * fourth squat variation in place of their bench press.
+ * For STOP there is no substitute at all (9 Dec 2026). The recovery list used
+ * to fill every stopped slot, so a programme with 21 stopped exercises became
+ * Cat Cow 21 times, each one carrying the sets and rest of the squat or
+ * deadlift it replaced. A recovery drill is not a replacement for a lift.
  */
+
+import { prescriptionFor } from "./recoveryPrescriptions";
 
 export interface ExerciseLike {
   id: number;
@@ -54,9 +58,11 @@ export interface FlaggingRules {
 export interface SubstitutionPool {
   /** Kept for old rows; no longer used to derive swaps. */
   allowedPatterns: string[];
-  /** Recovery exercises for the area, in coach priority order. Fill STOP slots. */
+  /** Recovery exercises for the area, in coach priority order. Done once per workout, never as slot fillers. */
   substituteExerciseIds: number[];
   coachingNote?: string;
+  /** Optional coach-written sets per recovery exercise, keyed by exercise id: { "123": { sets: 3, reps: "6 per side" } } or { sets: 3, duration: "15 sec" }. */
+  drillPrescriptions?: Record<string, { sets?: number; reps?: string | number; duration?: string }>;
 }
 
 export interface FlagMatch {
@@ -92,6 +98,7 @@ export function poolFromOutcome(outcome: any): SubstitutionPool {
     allowedPatterns: pool?.allowedPatterns || [],
     substituteExerciseIds: pool?.substituteExerciseIds || [],
     coachingNote: pool?.coachingNote || undefined,
+    drillPrescriptions: pool?.drillPrescriptions && typeof pool.drillPrescriptions === 'object' ? pool.drillPrescriptions : undefined,
   };
 }
 
@@ -377,8 +384,7 @@ function describeEasier(original: ExerciseLike, candidate: ExerciseLike): string
  * An empty result is meaningful: the library has no easier version, so the
  * caller offers Reduce.
  *
- * STOP: the coach's recovery exercises only, in the order they wrote them.
- * An empty result means rest.
+ * STOP: always empty. A stopped exercise is paused, never swapped.
  */
 export function rankSubstitutes(opts: {
   original: ExerciseLike;
@@ -394,28 +400,9 @@ export function rankSubstitutes(opts: {
   const originalFlag = evaluateFlag(original, rules);
   if (!originalFlag.flagged) return [];
 
-  if (originalFlag.tier === 'stop') {
-    const out: SubstituteCandidate[] = [];
-    // The coach's list is the coach's call. A glute bridge is a hinge, and
-    // it is also exactly what a coach gives a back that cannot hinge under
-    // load — so a recovery exercise is never filtered by the rules that
-    // stopped the original. If it is on the list, it is offered.
-    pool.substituteExerciseIds.forEach((id, i) => {
-      const e = byId.get(id);
-      if (!e || e.id === original.id) return;
-      out.push({
-        id: e.id,
-        name: e.name,
-        imageUrl: thumb(e),
-        movementPatterns: e.movement || [],
-        equipment: e.equipment || [],
-        source: 'curated',
-        reason: pool.coachingNote || 'Recovery work for this area while the movement is paused.',
-        score: 10_000 - i,
-      });
-    });
-    return out.slice(0, limit);
-  }
+  // STOP: the slot is paused. Nothing replaces it. The coach's recovery
+  // exercises reach the athlete through recoveryDrillsFor(), once per workout.
+  if (originalFlag.tier === 'stop') return [];
 
   // ── GO EASIER ──
   const flaggedPattern = originalFlag.matched.movementPattern as string;
@@ -489,6 +476,59 @@ export function rankSubstitutes(opts: {
 
   scored.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
   return scored.slice(0, limit);
+}
+
+// ── Recovery block ───────────────────────────────────────────────────────────
+
+export interface RecoveryDrill {
+  exerciseLibraryId: number;
+  name: string;
+  imageUrl: string | null;
+  /** The `sets` JSONB array, in the same shape programme exercises use. */
+  sets: Array<{ reps: string; duration: string }>;
+  durationType: 'text' | 'timer';
+  /** "2 x 12" / "4 then 2 each side, 8 sec holds", for the review screen. */
+  summary: string;
+  /** How to do it, when the numbers alone do not say (hold length, effort, each side). */
+  notes: string | null;
+  /** Rest between sets ("2 min"), or null for the app's default. */
+  rest: string | null;
+  /** Where the numbers came from: the coach, the exercise's own entry, or its type. */
+  basis: 'coach' | 'table' | 'type';
+}
+
+/** At most this many drills in the block: it is a primer, not a second workout. */
+export const MAX_RECOVERY_DRILLS = 4;
+
+/**
+ * The coach's recovery exercises for the area, each with a prescription of its
+ * own. Added to a workout ONCE, at the end of the warm-up.
+ *
+ * The numbers are per exercise and come from recoveryPrescriptions.ts: the
+ * coach's own numbers on the outcome first (drillPrescriptions), then the
+ * exercise's researched entry, then a default for its type.
+ */
+export function recoveryDrillsFor(pool: SubstitutionPool, allExercises: ExerciseLike[]): RecoveryDrill[] {
+  const byId = new Map(allExercises.map((e) => [e.id, e]));
+  const out: RecoveryDrill[] = [];
+  for (const id of pool.substituteExerciseIds) {
+    if (out.length >= MAX_RECOVERY_DRILLS) break;
+    const e = byId.get(id);
+    if (!e || out.some((d) => d.exerciseLibraryId === e.id)) continue;
+    const rx = prescriptionFor(e, pool.drillPrescriptions?.[String(id)]);
+    out.push({
+      exerciseLibraryId: e.id,
+      name: e.name,
+      imageUrl: thumb(e),
+      sets: rx.sets,
+      durationType: rx.durationType,
+      summary: rx.summary,
+      notes: rx.notes,
+      rest: rx.rest,
+      basis: rx.basis,
+    });
+  }
+  return out;
 }
 
 // ── Tiers from an assessment ─────────────────────────────────────────────────

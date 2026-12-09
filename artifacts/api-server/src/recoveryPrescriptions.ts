@@ -215,7 +215,21 @@ const TABLE: Entry[] = [
   // Calf loading is staged (T2 section 7): the isometric is "prime" work and can
   // sit in a warm-up; calf raises and heel drops are "load" work, done every
   // other day as training. One of them per block, the isometric first.
-  { all: ['calf', 'isometric'], rx: hold(45, 5, false, 'On the sore side. A firm effort you can hold without pain building.'), source: 'T2 (Achilles evidence is weaker: O\'Neill 2019)', group: 'calf-loading', rank: 0 },
+  //
+  // The hold is SHORT, not 5 x 45 s. Checked 9 Dec 2026:
+  //   - Heavy 45 s calf holds gave no pain relief in Achilles tendinopathy:
+  //     O'Neill 2019 (16 people) and van der Vlist 2020 (91 people, 5 x 45 s at
+  //     an effort of 7-8 out of 10, no better than sitting still).
+  //   - What the Achilles guideline backs is loading as high as is tolerated,
+  //     with an isometric as one acceptable form (Chimenti 2024, JOSPT), and
+  //     Silbernagel 2020 uses an isometric as the way in when a heel raise is
+  //     not tolerated, two legs before one. This block is only added when a
+  //     calf movement has been marked painful, so the isometric is the right
+  //     form and "keep both feet down" is the regression.
+  //   - No study sets a hold length for the calf. 2 x 5 holds of 10 seconds is
+  //     the same light format as the leg extension, and it fits the exercise as
+  //     the library teaches it (up on two feet, hold on one, swap sides).
+  { all: ['calf', 'isometric'], rx: reps('5 each side (hold 10 secs)', 2, false, 'No pain building while you hold. If one leg is too much, keep both feet down.'), source: 'van der Vlist 2020; O\'Neill 2019; Silbernagel 2020; Chimenti 2024', group: 'calf-loading', rank: 0 },
   // Knee extension work: one per block, a leg extension ahead of a terminal
   // knee extension.
   //   FIRST STAGE (built): short holds with the knee half bent.
@@ -264,7 +278,7 @@ const TABLE: Entry[] = [
   { all: ['plantarflexion', 'inversion'], rx: reps(12, 2, true), source: 'T2 section 5 (resisted ankle inversion named, no dose given); Phase 1 pattern 2 x 10-15' },
   { all: ['banded', 'tibialis', 'raise'], rx: reps(15, 2, true), source: 'P45' },
   { all: ['knee', 'to', 'wall'], rx: reps(10, 2, true), source: 'P45' },
-  { all: ['calf', 'stretch'], rx: hold(30, 2, true), source: 'P45; ACSM' },
+  { all: ['calf', 'stretch'], rx: hold(30, 2, true, 'Ease off before it hurts.'), source: 'P45; ACSM; Chimenti 2024 (calf stretching, grade C)' },
   { all: ['soleus', 'stretch'], rx: hold(30, 2, true), source: 'P45; ACSM' },
   { all: ['calf', 'raise'], rx: reps(12, 2, false, 'Full range. Lower for 3 seconds.'), source: 'P45', group: 'calf-loading', rank: 1 },
   { all: ['tibialis', 'raise'], rx: reps(15, 2), source: 'P45' },

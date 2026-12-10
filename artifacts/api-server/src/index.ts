@@ -128,6 +128,11 @@ if (Number.isNaN(port) || port <= 0) {
           import("./painFreeKneesFront").then(({ removeSpanishSquatFromPainFreeKneesFrontOnce }) =>
             removeSpanishSquatFromPainFreeKneesFrontOnce(),
           ).catch((e: any) => logger.error({ e }, "[startup-migration] Pain-Free Knees Front (Spanish squat) failed"));
+          // Resilient Achilles and Pain-Free Heel: the calf isometric in weeks 1-2
+          // moves from 5 x 45 sec to short holds. Once per database.
+          import("./calfProgrammesShortHolds").then(({ applyCalfProgrammeShortHoldsOnce }) =>
+            applyCalfProgrammeShortHoldsOnce(),
+          ).catch((e: any) => logger.error({ e }, "[startup-migration] calf programmes (short holds) failed"));
         });
     }).catch((e: any) => logger.error({ e }, "[startup-migration] startup migrations import failed"));
 

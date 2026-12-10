@@ -591,7 +591,8 @@ import { computeBurnoutScore } from '../burnoutEngine';
 import { computeCyclePhase } from '../cyclePhase';
 import { normalizeSex } from '../coach/lifeStage';
 import { rulesFromOutcome, poolFromOutcome, hasAnyCriteria, evaluateFlag, rankSubstitutes, recoveryDrillsFor } from '../programmeSubstitution';
-import { addRecoveryBlocks, removeAddedBlocks } from '../programmeAddedBlocks';
+import { addRecoveryBlocks, addRecoverySessionBlocks, removeAddedBlocks } from '../programmeAddedBlocks';
+import { MIN_MAIN_EXERCISES, isMainSection, recoverySessionsFor, recoveryDayWorkoutIds } from '../recoveryDay';
 import { assessmentContextFor, resolveChecksForUser, RED_FLAGS, MOVEMENT_RESPONSES } from '../bodyMapChecks';
 import { buildReduction } from '../programmeReduction';
 import { trackCalibrationEvent, trackRecoveryModeActivation, generateCalibrationReport, getLevel as getBurnoutLevel, writePhysiologicalSnapshot } from '../burnoutCalibration';
@@ -9606,6 +9607,13 @@ Rules:
       // Workouts that hold at least one stopped exercise: the recovery block is
       // offered for these, once per workout.
       const stopWorkoutIds = new Set<number>();
+      // Per workout: how many main exercises it has, how many of them are
+      // stopped, and the names of the ones that stay. A workout left with fewer
+      // than MIN_MAIN_EXERCISES becomes a recovery day (see ../recoveryDay).
+      const mainTotalByWorkout = new Map<number, number>();
+      const stoppedMainByWorkout = new Map<number, number>();
+      const keptMainByWorkout = new Map<number, string[]>();
+      const libraryIdsByWorkout = new Map<number, Set<number>>();
 
       // Flagging now runs through evaluateFlag() in ../programmeSubstitution, so
       // the rule semantics live in exactly one place.
@@ -9625,6 +9633,19 @@ Rules:
             if (!exercise) continue;
 
             const flag = evaluateFlag(exercise as any, rules);
+            const inMain = isMainSection(block.section);
+            if (!libraryIdsByWorkout.has(workout.id)) libraryIdsByWorkout.set(workout.id, new Set());
+            libraryIdsByWorkout.get(workout.id)!.add(exercise.id);
+            if (inMain) {
+              mainTotalByWorkout.set(workout.id, (mainTotalByWorkout.get(workout.id) || 0) + 1);
+              if (flag.flagged && flag.tier === 'stop') {
+                stoppedMainByWorkout.set(workout.id, (stoppedMainByWorkout.get(workout.id) || 0) + 1);
+              } else {
+                const kept = keptMainByWorkout.get(workout.id) || [];
+                kept.push(exercise.name);
+                keptMainByWorkout.set(workout.id, kept);
+              }
+            }
             if (!flag.flagged) continue;
             if (flag.tier === 'stop') stopWorkoutIds.add(workout.id);
 
@@ -9840,9 +9861,55 @@ Rules:
       // The coach's recovery exercises for the area, offered ONCE per workout as
       // a short block at the end of the warm-up. They are no longer offered as
       // replacements for individual stopped exercises.
-      const recoveryDrills = stopWorkoutIds.size > 0 ? recoveryDrillsFor(pool, allExercises as any[]) : [];
+      //
+      // Recovery days first: a workout left with fewer than MIN_MAIN_EXERCISES
+      // main exercises gets the area's recovery session instead of the block.
+      const shortWorkouts = week1Workouts
+        .filter((w: any) => stopWorkoutIds.has(w.id)
+          && (stoppedMainByWorkout.get(w.id) || 0) > 0
+          && ((mainTotalByWorkout.get(w.id) || 0) - (stoppedMainByWorkout.get(w.id) || 0)) < MIN_MAIN_EXERCISES)
+        .sort((a: any, b: any) => (a.weekNumber - b.weekNumber) || (a.dayNumber - b.dayNumber));
+      const recoverySessions = shortWorkouts.length > 0
+        ? await recoverySessionsFor({ areaName: ctx.bodyPart, rules, pool, allExercises: allExercises as any[] })
+        : [];
+      const recoveryDayGroups = new Map<number, { exercises: any[]; workouts: any[] }>();
+      const recoveryDayWorkoutIdSet = new Set<number>();
+      if (recoverySessions.length > 0) {
+        const turnInWeek = new Map<number, number>();
+        for (const w of shortWorkouts) {
+          const turn = turnInWeek.get(w.weekNumber) || 0;
+          turnInWeek.set(w.weekNumber, turn + 1);
+          const index = turn % recoverySessions.length;
+          const already = libraryIdsByWorkout.get(w.id) || new Set<number>();
+          const drills = recoverySessions[index].filter((d) => !already.has(d.exerciseLibraryId));
+          if (drills.length === 0) continue;
+          recoveryDayWorkoutIdSet.add(w.id);
+          let group = recoveryDayGroups.get(index);
+          if (!group) {
+            group = {
+              exercises: recoverySessions[index].map((d) => ({ id: d.exerciseLibraryId, name: d.name, imageUrl: d.imageUrl, summary: d.summary })),
+              workouts: [],
+            };
+            recoveryDayGroups.set(index, group);
+          }
+          group.workouts.push({
+            name: w.name || `Week ${w.weekNumber} Day ${w.dayNumber}`,
+            weekNumber: w.weekNumber,
+            dayNumber: w.dayNumber,
+            kept: keptMainByWorkout.get(w.id) || [],
+          });
+        }
+      }
+      const recoveryDays = recoveryDayWorkoutIdSet.size > 0 ? {
+        workoutCount: recoveryDayWorkoutIdSet.size,
+        minimum: MIN_MAIN_EXERCISES,
+        sessions: Array.from(recoveryDayGroups.values()),
+      } : null;
+
+      const blockWorkoutCount = stopWorkoutIds.size - recoveryDayWorkoutIdSet.size;
+      const recoveryDrills = blockWorkoutCount > 0 ? recoveryDrillsFor(pool, allExercises as any[]) : [];
       const recoveryBlock = recoveryDrills.length > 0 ? {
-        workoutCount: stopWorkoutIds.size,
+        workoutCount: blockWorkoutCount,
         note: pool.coachingNote ?? null,
         exercises: recoveryDrills.map((d) => ({
           id: d.exerciseLibraryId,
@@ -9858,6 +9925,7 @@ Rules:
         flaggedExercises,
         patternExplain,
         recoveryBlock,
+        recoveryDays,
         // One row per exercise with its own ranked substitutes. What the app uses now.
         flaggedGroups,
         // Curated pool only. Older builds read this; newer ones read group.substitutes.
@@ -10287,16 +10355,37 @@ Rules:
       // member asked for it AND at least one change was applied, so the record
       // always has something to restore and the block always has a way out.
       let recoveryWorkouts = 0;
+      let recoveryDayCount = 0;
       if (addRecoveryBlock === true && substitutionsApplied > 0) {
         const stopWorkoutIds = Array.from(new Set(
           Array.from(slotMap.values())
             .filter((slot) => slot.isFlagged && slot.tier === 'stop')
             .map((slot) => slot.workoutId),
         ));
+
+        // Recovery days: workouts left with fewer than MIN_MAIN_EXERCISES main
+        // exercises once the member's pauses are counted. They get the area's
+        // recovery session at the start of the main work, and no warm-up block.
+        const pausedSlotIds: number[] = pendingRows
+          .filter((row) => row.action === 'rest')
+          .map((row) => row.exerciseInstanceId);
+        const sessions = await recoverySessionsFor({ areaName: ctx.bodyPart, rules, pool, allExercises: allExercises as any[] });
+        const dayWorkoutIds = sessions.length > 0 ? await recoveryDayWorkoutIds(stopWorkoutIds, pausedSlotIds) : [];
+        if (dayWorkoutIds.length > 0) {
+          const days = await addRecoverySessionBlocks({
+            modificationRecordId: recordId,
+            enrollmentId: targetEnrollment.id,
+            templateWorkoutIds: dayWorkoutIds,
+            sessions,
+          });
+          recoveryDayCount = days.workouts;
+        }
+
+        const daySet = new Set(dayWorkoutIds);
         const added = await addRecoveryBlocks({
           modificationRecordId: recordId,
           enrollmentId: targetEnrollment.id,
-          templateWorkoutIds: stopWorkoutIds,
+          templateWorkoutIds: stopWorkoutIds.filter((id) => !daySet.has(id)),
           drills: recoveryDrillsFor(pool, allExercises as any[]),
           // So a workout that is being given Glute Bridge as a swap is not also
           // given Glute Bridge in its recovery block.
@@ -10323,6 +10412,7 @@ Rules:
         substitutionsApplied,
         substitutionsFailed,
         recoveryWorkouts,
+        recoveryDays: recoveryDayCount,
         modificationRecordId: recordId,
       });
     } catch (error) {

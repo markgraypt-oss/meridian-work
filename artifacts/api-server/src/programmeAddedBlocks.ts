@@ -162,6 +162,116 @@ export async function addRecoveryBlocks(opts: {
   }
 }
 
+/**
+ * Recovery days: put the area's recovery session at the START of the main work
+ * in every copy of the given programme workouts. Recovery days in the same week
+ * take the sessions in order. An exercise the workout already has is left out.
+ * Tracked as kind 'recovery_session', so clearing the record removes it.
+ */
+export async function addRecoverySessionBlocks(opts: {
+  modificationRecordId: number;
+  enrollmentId: number;
+  templateWorkoutIds: number[];
+  sessions: RecoveryDrill[][];
+}): Promise<{ workouts: number; blocks: number }> {
+  const { modificationRecordId, enrollmentId } = opts;
+  const sessions = (opts.sessions || []).filter((sn) => sn.length > 0);
+  const templateWorkoutIds = Array.from(new Set(opts.templateWorkoutIds.filter((n) => Number.isInteger(n))));
+  if (sessions.length === 0 || templateWorkoutIds.length === 0) return { workouts: 0, blocks: 0 };
+
+  const client = await pool.connect();
+  try {
+    await client.query(ENSURE_SQL);
+    await client.query('BEGIN');
+
+    const ew = await client.query(
+      `SELECT id, week_number FROM enrollment_workouts
+        WHERE enrollment_id = $1 AND template_workout_id = ANY($2::int[])
+        ORDER BY week_number, day_number, position, id`,
+      [enrollmentId, templateWorkoutIds],
+    );
+    const workoutIds: number[] = ew.rows.map((r: any) => r.id);
+    if (workoutIds.length === 0) {
+      await client.query('ROLLBACK');
+      return { workouts: 0, blocks: 0 };
+    }
+
+    const hasId = new Map<number, Set<number>>();
+    const hasName = new Map<number, Set<string>>();
+    for (const wid of workoutIds) { hasId.set(wid, new Set()); hasName.set(wid, new Set()); }
+    const present = await client.query(
+      `SELECT ewb.enrollment_workout_id AS wid, ebe.exercise_library_id AS lib, el.name AS name
+         FROM enrollment_block_exercises ebe
+         JOIN enrollment_workout_blocks ewb ON ewb.id = ebe.enrollment_block_id
+         LEFT JOIN exercise_library el ON el.id = ebe.exercise_library_id
+        WHERE ewb.enrollment_workout_id = ANY($1::int[])`,
+      [workoutIds],
+    );
+    for (const r of present.rows) {
+      if (r.lib != null) hasId.get(r.wid)?.add(Number(r.lib));
+      if (r.name) hasName.get(r.wid)?.add(nameKey(r.name));
+    }
+
+    // Where the main work starts in each workout: the session goes just before it.
+    const firstMain = new Map<number, number>();
+    const fm = await client.query(
+      `SELECT enrollment_workout_id AS id, MIN(position) AS pos
+         FROM enrollment_workout_blocks
+        WHERE enrollment_workout_id = ANY($1::int[]) AND section NOT IN ('warmup', 'warm_up')
+        GROUP BY enrollment_workout_id`,
+      [workoutIds],
+    );
+    for (const r of fm.rows) firstMain.set(r.id, Number(r.pos));
+
+    let blocks = 0;
+    let days = 0;
+    const turnInWeek = new Map<number, number>();
+    for (const row of ew.rows) {
+      const wid: number = row.id;
+      const turn = turnInWeek.get(row.week_number) || 0;
+      turnInWeek.set(row.week_number, turn + 1);
+      const drills = sessions[turn % sessions.length].filter(
+        (d) => !hasId.get(wid)?.has(d.exerciseLibraryId) && !hasName.get(wid)?.has(nameKey(d.name)),
+      );
+      if (drills.length === 0) continue;
+      const start = (firstMain.get(wid) ?? 0) - drills.length;
+      for (let i = 0; i < drills.length; i++) {
+        const d = drills[i];
+        const b = await client.query(
+          `INSERT INTO enrollment_workout_blocks
+             (enrollment_workout_id, template_block_id, section, block_type, position, rest, rounds, rest_after_round)
+           VALUES ($1, NULL, 'main', 'single', $2, $3, NULL, NULL)
+           RETURNING id`,
+          [wid, start + i, d.rest],
+        );
+        const blockId: number = b.rows[0].id;
+        await client.query(
+          `INSERT INTO enrollment_block_exercises
+             (enrollment_block_id, template_exercise_id, exercise_library_id, position, sets, duration_type, notes)
+           VALUES ($1, NULL, $2, 0, $3::jsonb, $4, $5)`,
+          [blockId, d.exerciseLibraryId, JSON.stringify(d.sets), d.durationType, d.notes],
+        );
+        await client.query(
+          `INSERT INTO programme_added_blocks (modification_record_id, enrollment_block_id, kind)
+           VALUES ($1, $2, 'recovery_session')`,
+          [modificationRecordId, blockId],
+        );
+        blocks++;
+      }
+      days++;
+    }
+
+    await client.query('COMMIT');
+    return { workouts: days, blocks };
+  } catch (e: any) {
+    try { await client.query('ROLLBACK'); } catch { /* nothing to roll back */ }
+    console.error('[added-blocks] recovery sessions failed, programme left unchanged:', e?.message || e);
+    return { workouts: 0, blocks: 0 };
+  } finally {
+    client.release();
+  }
+}
+
 /** Take out every block these modification records added. Safe to call with records that added none. */
 export async function removeAddedBlocks(modificationRecordIds: number[]): Promise<number> {
   const ids = Array.from(new Set((modificationRecordIds || []).filter((n) => Number.isInteger(n))));

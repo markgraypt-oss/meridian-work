@@ -10428,10 +10428,14 @@ Rules:
       let recoveryWorkouts = 0;
       let recoveryDayCount = 0;
       if (addRecoveryBlock === true && substitutionsApplied > 0) {
+        // Only workouts where a stopped exercise was actually changed. A workout
+        // whose stopped exercises the member chose to keep is left exactly as
+        // it is: no recovery exercises go into it.
+        const changedSlotIds = new Set<number>(pendingRows.map((row) => row.exerciseInstanceId));
         const stopWorkoutIds = Array.from(new Set(
-          Array.from(slotMap.values())
-            .filter((slot) => slot.isFlagged && slot.tier === 'stop')
-            .map((slot) => slot.workoutId),
+          Array.from(slotMap.entries())
+            .filter(([slotId, slot]) => slot.isFlagged && slot.tier === 'stop' && changedSlotIds.has(slotId))
+            .map(([, slot]) => slot.workoutId),
         ));
 
         // Recovery days: workouts left with fewer than MIN_MAIN_EXERCISES main

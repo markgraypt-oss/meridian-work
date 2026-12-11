@@ -10381,6 +10381,7 @@ Rules:
             enrollmentId: targetEnrollment.id,
             templateWorkoutIds: dayWorkoutIds,
             sessions,
+            pausedSlotIds,
           });
           recoveryDayCount = days.workouts;
         }
@@ -10391,6 +10392,7 @@ Rules:
           enrollmentId: targetEnrollment.id,
           templateWorkoutIds: stopWorkoutIds.filter((id) => !daySet.has(id)),
           drills: recoveryDrillsFor(pool, allExercises as any[]),
+          pausedSlotIds,
           // So a workout that is being given Glute Bridge as a swap is not also
           // given Glute Bridge in its recovery block.
           swappedIn: pendingRows

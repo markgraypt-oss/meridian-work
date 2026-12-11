@@ -60,6 +60,8 @@ export async function addRecoveryBlocks(opts: {
   drills: RecoveryDrill[];
   /** Exercises being swapped INTO a workout by the same set of changes, by template workout. */
   swappedIn?: Array<{ templateWorkoutId: number; exerciseLibraryId: number }>;
+  /** Programme slots the same set of changes pauses. A paused exercise does not count as already in the workout. */
+  pausedSlotIds?: number[];
 }): Promise<{ workouts: number; blocks: number }> {
   const { modificationRecordId, enrollmentId, drills } = opts;
   const templateWorkoutIds = Array.from(new Set(opts.templateWorkoutIds.filter((n) => Number.isInteger(n))));
@@ -86,14 +88,20 @@ export async function addRecoveryBlocks(opts: {
     const hasName = new Map<number, Set<string>>();
     for (const wid of workoutIds) { hasId.set(wid, new Set()); hasName.set(wid, new Set()); }
     const present = await client.query(
-      `SELECT ewb.enrollment_workout_id AS wid, ebe.exercise_library_id AS lib, el.name AS name
+      `SELECT ewb.enrollment_workout_id AS wid, ebe.exercise_library_id AS lib, el.name AS name,
+              ebe.template_exercise_id AS slot
          FROM enrollment_block_exercises ebe
          JOIN enrollment_workout_blocks ewb ON ewb.id = ebe.enrollment_block_id
          LEFT JOIN exercise_library el ON el.id = ebe.exercise_library_id
         WHERE ewb.enrollment_workout_id = ANY($1::int[])`,
       [workoutIds],
     );
+    // A paused exercise is hidden from the member, so it is not "already there":
+    // the recovery copy still goes in (a sore lower back pauses the warm-up's
+    // own Bird Dog, and must still get the session's Bird Dog).
+    const pausedSlots = new Set((opts.pausedSlotIds || []).map(Number));
     for (const r of present.rows) {
+      if (r.slot != null && pausedSlots.has(Number(r.slot))) continue;
       if (r.lib != null) hasId.get(r.wid)?.add(Number(r.lib));
       if (r.name) hasName.get(r.wid)?.add(nameKey(r.name));
     }
@@ -173,6 +181,8 @@ export async function addRecoverySessionBlocks(opts: {
   enrollmentId: number;
   templateWorkoutIds: number[];
   sessions: RecoveryDrill[][];
+  /** Programme slots the same set of changes pauses. A paused exercise does not count as already in the workout. */
+  pausedSlotIds?: number[];
 }): Promise<{ workouts: number; blocks: number }> {
   const { modificationRecordId, enrollmentId } = opts;
   const sessions = (opts.sessions || []).filter((sn) => sn.length > 0);
@@ -200,14 +210,20 @@ export async function addRecoverySessionBlocks(opts: {
     const hasName = new Map<number, Set<string>>();
     for (const wid of workoutIds) { hasId.set(wid, new Set()); hasName.set(wid, new Set()); }
     const present = await client.query(
-      `SELECT ewb.enrollment_workout_id AS wid, ebe.exercise_library_id AS lib, el.name AS name
+      `SELECT ewb.enrollment_workout_id AS wid, ebe.exercise_library_id AS lib, el.name AS name,
+              ebe.template_exercise_id AS slot
          FROM enrollment_block_exercises ebe
          JOIN enrollment_workout_blocks ewb ON ewb.id = ebe.enrollment_block_id
          LEFT JOIN exercise_library el ON el.id = ebe.exercise_library_id
         WHERE ewb.enrollment_workout_id = ANY($1::int[])`,
       [workoutIds],
     );
+    // A paused exercise is hidden from the member, so it is not "already there":
+    // the recovery copy still goes in (a sore lower back pauses the warm-up's
+    // own Bird Dog, and must still get the session's Bird Dog).
+    const pausedSlots = new Set((opts.pausedSlotIds || []).map(Number));
     for (const r of present.rows) {
+      if (r.slot != null && pausedSlots.has(Number(r.slot))) continue;
       if (r.lib != null) hasId.get(r.wid)?.add(Number(r.lib));
       if (r.name) hasName.get(r.wid)?.add(nameKey(r.name));
     }

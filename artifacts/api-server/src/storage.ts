@@ -422,7 +422,7 @@ import {
 import { db, pool } from "./db";
 import { calculateServerWorkoutDuration } from "./workoutDuration";
 import { describeSets } from "./programmeReduction";
-import { removeAddedBlocks } from "./programmeAddedBlocks";
+import { removeAddedBlocks, removeAddedBlocksFromRestoredWorkouts } from "./programmeAddedBlocks";
 import { workoutsWithPainChanges } from "./painChangeLock";
 
 /**
@@ -9102,12 +9102,16 @@ export class DatabaseStorage implements IStorage {
     if (records.length === 0) return null;
     const record = records[0];
 
-    // Get non-restored substitution mappings for this modification record
-    // Filter to only week 1 exercises by joining with enrollmentWorkouts
+    // Get non-restored substitution mappings for this modification record, in
+    // EVERY week. This used to keep week 1 only. A programme with its own
+    // workouts in each week has its own changes in each week, so the member
+    // was shown (and could restore) week 1 alone: the later weeks stayed
+    // paused, the record never closed, and the recovery exercises stayed in.
+    // The app groups the rows by exercise and restores every row in a group.
     const originalExerciseAlias = aliasedTable(exerciseLibrary, 'original_exercise');
     const substitutedExerciseAlias = aliasedTable(exerciseLibrary, 'substituted_exercise');
     
-    const mappings = await db
+    const mappingRows = await db
       .select({
         id: exerciseSubstitutionMappings.id,
         exerciseInstanceId: exerciseSubstitutionMappings.exerciseInstanceId,
@@ -9129,14 +9133,23 @@ export class DatabaseStorage implements IStorage {
       .innerJoin(enrollmentWorkouts, and(
         eq(exerciseSubstitutionMappings.workoutId, enrollmentWorkouts.templateWorkoutId),
         eq(enrollmentWorkouts.enrollmentId, mainEnrollment.id),
-        eq(enrollmentWorkouts.weekNumber, 1) // Only week 1
       ))
       .leftJoin(originalExerciseAlias, eq(exerciseSubstitutionMappings.originalExerciseId, originalExerciseAlias.id))
       .leftJoin(substitutedExerciseAlias, eq(exerciseSubstitutionMappings.substitutedExerciseId, substitutedExerciseAlias.id))
       .where(and(
         eq(exerciseSubstitutionMappings.modificationRecordId, record.id),
         eq(exerciseSubstitutionMappings.isRestored, false)
-      ));
+      ))
+      .orderBy(enrollmentWorkouts.weekNumber, enrollmentWorkouts.dayNumber, exerciseSubstitutionMappings.id);
+
+    // One row per change. A workout that several weeks share would otherwise
+    // repeat the same change once per week.
+    const seenMappingIds = new Set<number>();
+    const mappings = mappingRows.filter((m) => {
+      if (seenMappingIds.has(m.id)) return false;
+      seenMappingIds.add(m.id);
+      return true;
+    });
 
     if (mappings.length === 0) return null;
 
@@ -9294,6 +9307,10 @@ export class DatabaseStorage implements IStorage {
         await this.markModificationRecordClearedById(record.id, bodyMapLogId);
       } else {
         console.log(`${remainingMappings.length} mappings still active - record stays open`);
+        // Some exercises are back, some are not. A workout with nothing of
+        // this record left in it gets its recovery exercises taken out now;
+        // the others keep theirs until their own exercises are back.
+        await removeAddedBlocksFromRestoredWorkouts(record.id);
       }
     } else if (mappingIdsToRestore && mappingIdsToRestore.length === 0) {
       // Empty array means keep all substitutes (don't restore any)

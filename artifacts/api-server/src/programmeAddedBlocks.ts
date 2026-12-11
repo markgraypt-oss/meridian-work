@@ -312,6 +312,45 @@ export async function removeAddedBlocks(modificationRecordIds: number[]): Promis
 }
 
 /**
+ * After a partial restore (some exercises put back, some kept paused): take
+ * the added blocks out of every workout that has no change of this record left
+ * in it. A workout that still has a paused, swapped or eased exercise keeps its
+ * recovery work until that exercise is back too.
+ */
+export async function removeAddedBlocksFromRestoredWorkouts(modificationRecordId: number): Promise<number> {
+  if (!Number.isInteger(modificationRecordId)) return 0;
+  try {
+    await ensureTable();
+    const done = await pool.query(
+      `SELECT pab.enrollment_block_id AS id
+         FROM programme_added_blocks pab
+         JOIN enrollment_workout_blocks ewb ON ewb.id = pab.enrollment_block_id
+         JOIN enrollment_workouts ew ON ew.id = ewb.enrollment_workout_id
+        WHERE pab.modification_record_id = $1
+          AND NOT EXISTS (
+            SELECT 1 FROM exercise_substitution_mappings m
+             WHERE m.modification_record_id = $1
+               AND m.is_restored = false
+               AND m.workout_id = ew.template_workout_id
+          )`,
+      [modificationRecordId],
+    );
+    const blockIds: number[] = done.rows.map((r: any) => r.id);
+    if (blockIds.length === 0) return 0;
+    await pool.query(`DELETE FROM enrollment_block_exercises WHERE enrollment_block_id = ANY($1::int[])`, [blockIds]);
+    await pool.query(`DELETE FROM enrollment_workout_blocks WHERE id = ANY($1::int[])`, [blockIds]);
+    await pool.query(
+      `DELETE FROM programme_added_blocks WHERE modification_record_id = $1 AND enrollment_block_id = ANY($2::int[])`,
+      [modificationRecordId, blockIds],
+    );
+    return blockIds.length;
+  } catch (e: any) {
+    console.error('[added-blocks] partial remove failed:', e?.message || e);
+    return 0;
+  }
+}
+
+/**
  * One-time tidy-up. Before the no-duplicates rule above, a recovery exercise
  * could be added to a workout that already had it (Cat Cow twice in a warm-up).
  * This takes out every ADDED block whose exercise the workout also has in a

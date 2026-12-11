@@ -122,3 +122,33 @@ export async function fixSingleLegCalfIsometricsNameOnce(): Promise<void> {
     console.error('[startup-migration] exercise name fix failed:', e?.message || e);
   }
 }
+
+/**
+ * One-time spelling fix in the exercise library: "Dowell Hip Hinge" becomes
+ * "Dowel Hip Hinge", like every other dowel exercise. Matched on id AND the
+ * misspelt name, so nothing else can be renamed. Runs once (system_flags).
+ */
+const DOWEL_FLAG = 'exercise_name_fix_dowel_hip_hinge_v1';
+let dowelFixRan = false;
+
+export async function fixDowelHipHingeNameOnce(): Promise<void> {
+  if (dowelFixRan) return;
+  dowelFixRan = true;
+  try {
+    await pool.query(`CREATE TABLE IF NOT EXISTS system_flags (key text PRIMARY KEY, created_at timestamp DEFAULT now())`);
+    const seen = await pool.query(`SELECT 1 FROM system_flags WHERE key = $1 LIMIT 1`, [DOWEL_FLAG]);
+    if ((seen.rowCount ?? 0) > 0) return;
+    const clash = await pool.query(`SELECT 1 FROM exercise_library WHERE name = 'Dowel Hip Hinge' LIMIT 1`);
+    if ((clash.rowCount ?? 0) > 0) {
+      console.log('[startup-migration] exercise name fix: "Dowel Hip Hinge" already exists, nothing renamed');
+    } else {
+      const r = await pool.query(
+        `UPDATE exercise_library SET name = 'Dowel Hip Hinge' WHERE id = 1080 AND name = 'Dowell Hip Hinge'`,
+      );
+      console.log(`[startup-migration] exercise name fix: ${r.rowCount ?? 0} exercise renamed to "Dowel Hip Hinge"`);
+    }
+    await pool.query(`INSERT INTO system_flags (key) VALUES ($1) ON CONFLICT (key) DO NOTHING`, [DOWEL_FLAG]);
+  } catch (e: any) {
+    console.error('[startup-migration] dowel name fix failed:', e?.message || e);
+  }
+}

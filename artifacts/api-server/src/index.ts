@@ -112,6 +112,10 @@ if (Number.isNaN(port) || port <= 0) {
           import("./exerciseTagFixes").then(({ fixSingleLegCalfIsometricsNameOnce }) =>
             fixSingleLegCalfIsometricsNameOnce(),
           ).catch((e: any) => logger.error({ e }, "[startup-migration] exercise name fix failed"));
+          // Exercise library spelling: "Dowell Hip Hinge" -> "Dowel Hip Hinge". Once per database.
+          import("./exerciseTagFixes").then(({ fixDowelHipHingeNameOnce }) =>
+            fixDowelHipHingeNameOnce(),
+          ).catch((e: any) => logger.error({ e }, "[startup-migration] dowel name fix failed"));
           // Recovery blocks: take out any added exercise a workout already had
           // (Cat Cow twice in one warm-up). Once per database.
           import("./programmeAddedBlocks").then(({ removeDuplicateAddedBlocksOnce }) =>

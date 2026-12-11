@@ -423,6 +423,7 @@ import { db, pool } from "./db";
 import { calculateServerWorkoutDuration } from "./workoutDuration";
 import { describeSets } from "./programmeReduction";
 import { removeAddedBlocks } from "./programmeAddedBlocks";
+import { workoutsWithPainChanges } from "./painChangeLock";
 
 /**
  * The programme slot a workout exercise came from, or null when it has none.
@@ -3406,6 +3407,8 @@ export class DatabaseStorage implements IStorage {
     const substitutions = await this.getActiveSubstitutionMappings(enrollmentId);
     const reductions = await this.getActiveVolumeReductions(enrollmentId);
     const rested = await this.getActiveRestedSlots(enrollmentId);
+    // Workouts that cannot be edited while Body Map changes are in them (see painChangeLock.ts).
+    const painChangeWorkouts = await workoutsWithPainChanges(enrollmentId);
     
     // Get all enrollment workouts for this enrollment, joined with template for imageUrl
     const enrolledWorkoutsList = await db
@@ -3542,6 +3545,8 @@ export class DatabaseStorage implements IStorage {
         imageUrl: derivedImageUrl,
         enrollmentWorkoutId: ew.id,
         templateWorkoutId: ew.templateWorkoutId,
+        // True while Body Map changes are in this workout: the app does not let it be edited.
+        painChanges: painChangeWorkouts.has(ew.id),
         exercises,
         blocks: blocks.length > 0 ? blocks : undefined,
         exerciseCount: mainExerciseCount || exercises.length,

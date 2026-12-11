@@ -592,6 +592,7 @@ import { computeCyclePhase } from '../cyclePhase';
 import { normalizeSex } from '../coach/lifeStage';
 import { rulesFromOutcome, poolFromOutcome, hasAnyCriteria, evaluateFlag, rankSubstitutes, recoveryDrillsFor } from '../programmeSubstitution';
 import { addRecoveryBlocks, addRecoverySessionBlocks, removeAddedBlocks } from '../programmeAddedBlocks';
+import { workoutsWithPainChanges, PAIN_CHANGES_MESSAGE } from '../painChangeLock';
 import { MIN_MAIN_EXERCISES, isMainSection, recoverySessionsFor, recoveryDayWorkoutIds } from '../recoveryDay';
 import { assessmentContextFor, resolveChecksForUser, RED_FLAGS, MOVEMENT_RESPONSES, outcomeIdsForSameArea } from '../bodyMapChecks';
 import { buildReduction } from '../programmeReduction';
@@ -5925,6 +5926,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         : [targetWorkout];
 
       const workoutIdsToUpdate = futureWorkouts.map((w: any) => w.id);
+
+      // A workout with Body Map changes in it cannot be edited: saving the
+      // changed view would make the pauses, swaps and recovery exercises
+      // permanent (see ../painChangeLock).
+      const painChangeWorkouts = await workoutsWithPainChanges(enrollmentId);
+      if (workoutIdsToUpdate.some((id: number) => painChangeWorkouts.has(id))) {
+        return res.status(409).json({ code: 'pain_changes_active', message: PAIN_CHANGES_MESSAGE });
+      }
 
       // Helper: apply blocks to a single enrollment workout
       const applyBlocks = async (ewId: number, workoutTitle: string | null) => {

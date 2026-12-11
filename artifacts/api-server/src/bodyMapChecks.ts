@@ -143,6 +143,27 @@ export async function getAreaChecks(areaName: string): Promise<{ areaId: number;
   return { areaId: r.rows[0].id, checks: parseChecks(r.rows[0].movement_checks) };
 }
 
+/**
+ * Every pain outcome that belongs to the same body area as this one. A body
+ * area has several outcomes (lower back has five, by pain score and answers),
+ * and a member who reassesses can land on a different one. Their earlier
+ * changes for that AREA must be replaced, not left running beside the new ones.
+ */
+export async function outcomeIdsForSameArea(outcomeId: number): Promise<number[]> {
+  try {
+    const r = await pool.query(
+      `SELECT id FROM body_map_outcomes
+        WHERE body_area_id = (SELECT body_area_id FROM body_map_outcomes WHERE id = $1)`,
+      [outcomeId],
+    );
+    const ids = r.rows.map((row: any) => Number(row.id));
+    return ids.includes(outcomeId) ? ids : [outcomeId, ...ids];
+  } catch (e: any) {
+    console.error('[programme-modifications] same-area outcome lookup failed:', e?.message || e);
+    return [outcomeId];
+  }
+}
+
 export interface ResolvedCheck extends MovementCheck {
   cue: {
     exerciseId: number;

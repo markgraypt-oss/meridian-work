@@ -593,7 +593,7 @@ import { normalizeSex } from '../coach/lifeStage';
 import { rulesFromOutcome, poolFromOutcome, hasAnyCriteria, evaluateFlag, rankSubstitutes, recoveryDrillsFor } from '../programmeSubstitution';
 import { addRecoveryBlocks, addRecoverySessionBlocks, removeAddedBlocks } from '../programmeAddedBlocks';
 import { MIN_MAIN_EXERCISES, isMainSection, recoverySessionsFor, recoveryDayWorkoutIds } from '../recoveryDay';
-import { assessmentContextFor, resolveChecksForUser, RED_FLAGS, MOVEMENT_RESPONSES } from '../bodyMapChecks';
+import { assessmentContextFor, resolveChecksForUser, RED_FLAGS, MOVEMENT_RESPONSES, outcomeIdsForSameArea } from '../bodyMapChecks';
 import { buildReduction } from '../programmeReduction';
 import { trackCalibrationEvent, trackRecoveryModeActivation, generateCalibrationReport, getLevel as getBurnoutLevel, writePhysiologicalSnapshot } from '../burnoutCalibration';
 import { companies, burnoutScores, insertCompanySchema, insertCompanyBenefitSchema, insertCompanyWellbeingContactSchema, checkIns, bodyMapLogs, departments, companyInvites, usageAlerts, insertAiPromptSchema, workdayBreakLogs, aiInsightReads, recoveryModePeriods, physiologicalSnapshots, cycleSettings, cycleLogs, testerPromptEvents, waitlistSignups } from "@workspace/db";
@@ -9989,14 +9989,18 @@ Rules:
         return res.status(404).json({ message: "Outcome not found" });
       }
 
-      // LIFECYCLE: Archive any existing modification records for this enrollment+outcome
-      // This ensures only ONE active record exists per body area/outcome
+      // LIFECYCLE: Archive any existing modification records for this enrollment
+      // and BODY AREA. An area has several outcomes (by pain score and answers),
+      // and a reassessment can land on a different one. Matching on the outcome
+      // alone left the earlier record running beside the new one: its pauses and
+      // its recovery block stayed in the workouts.
+      const sameAreaOutcomeIds = await outcomeIdsForSameArea(outcomeId);
       const existingRecords = await db.select({ id: programmeModificationRecords.id })
         .from(programmeModificationRecords)
         .where(and(
           eq(programmeModificationRecords.userId, userId),
           eq(programmeModificationRecords.mainProgrammeEnrollmentId, targetEnrollment.id),
-          eq(programmeModificationRecords.matchedOutcomeId, outcomeId),
+          inArray(programmeModificationRecords.matchedOutcomeId, sameAreaOutcomeIds),
           eq(programmeModificationRecords.status, 'accepted'),
           isNull(programmeModificationRecords.clearedAt)
         ));

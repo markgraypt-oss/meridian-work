@@ -171,7 +171,10 @@ export async function recoverySessionsFor(opts: {
       }
       if (drills.length > 0) out.push(drills);
     }
-    return out;
+    // A session the filters have cut to one or two exercises is not a day's
+    // work. Where a fuller one is left, the thin ones drop out of the rotation.
+    const full = out.filter((sn) => sn.length >= MIN_MAIN_EXERCISES);
+    return full.length > 0 ? full : out;
   } catch (e: any) {
     console.error('[recovery-day] could not load the recovery sessions:', e?.message || e);
     return [];

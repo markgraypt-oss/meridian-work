@@ -9593,6 +9593,9 @@ Rules:
         exerciseName: string;
         exerciseImageUrl: string | null;
         workoutName: string;
+        /** Programme workout the slot is in, and whether it is main work (not warm-up or cool-down). */
+        workoutId: number;
+        inMain: boolean;
         weekNumber: number;
         dayNumber: number;
         reason: string;
@@ -9614,6 +9617,8 @@ Rules:
       const stoppedMainByWorkout = new Map<number, number>();
       const keptMainByWorkout = new Map<number, string[]>();
       const libraryIdsByWorkout = new Map<number, Set<number>>();
+      // For the workout-by-workout screen: the main exercises nothing is wrong with.
+      const unflaggedMainByWorkout = new Map<number, string[]>();
 
       // Flagging now runs through evaluateFlag() in ../programmeSubstitution, so
       // the rule semantics live in exactly one place.
@@ -9635,7 +9640,14 @@ Rules:
             const flag = evaluateFlag(exercise as any, rules);
             const inMain = isMainSection(block.section);
             if (!libraryIdsByWorkout.has(workout.id)) libraryIdsByWorkout.set(workout.id, new Set());
-            libraryIdsByWorkout.get(workout.id)!.add(exercise.id);
+            // A stopped exercise is about to be paused, so it does not count as
+            // already in the workout (the recovery copy still goes in).
+            if (!(flag.flagged && flag.tier === 'stop')) libraryIdsByWorkout.get(workout.id)!.add(exercise.id);
+            if (inMain && !flag.flagged) {
+              const clean = unflaggedMainByWorkout.get(workout.id) || [];
+              clean.push(exercise.name);
+              unflaggedMainByWorkout.set(workout.id, clean);
+            }
             if (inMain) {
               mainTotalByWorkout.set(workout.id, (mainTotalByWorkout.get(workout.id) || 0) + 1);
               if (flag.flagged && flag.tier === 'stop') {
@@ -9655,6 +9667,8 @@ Rules:
               exerciseName: exercise.name,
               exerciseImageUrl: exercise.imageUrl || (exercise.muxPlaybackId ? `https://image.mux.com/${exercise.muxPlaybackId}/thumbnail.png?width=200` : null),
               workoutName: workout.name || `Week ${workout.weekNumber} Day ${workout.dayNumber}`,
+              workoutId: workout.id,
+              inMain,
               weekNumber: workout.weekNumber,
               dayNumber: workout.dayNumber,
               reason: flag.reason,
@@ -9869,7 +9883,7 @@ Rules:
           && (stoppedMainByWorkout.get(w.id) || 0) > 0
           && ((mainTotalByWorkout.get(w.id) || 0) - (stoppedMainByWorkout.get(w.id) || 0)) < MIN_MAIN_EXERCISES)
         .sort((a: any, b: any) => (a.weekNumber - b.weekNumber) || (a.dayNumber - b.dayNumber));
-      const recoverySessions = shortWorkouts.length > 0
+      const recoverySessions = stopWorkoutIds.size > 0
         ? await recoverySessionsFor({ areaName: ctx.bodyPart, rules, pool, allExercises: allExercises as any[] })
         : [];
       const recoveryDayGroups = new Map<number, { exercises: any[]; workouts: any[] }>();
@@ -9920,12 +9934,65 @@ Rules:
         })),
       } : null;
 
+      // The same result, workout by workout. The app shows one row per workout
+      // and works the verdict out again each time the member changes a choice,
+      // so this carries the facts (what is flagged where, how many main
+      // exercises there are, what the recovery work is), not the verdict.
+      const weeksByTemplate = new Map<number, number[]>();
+      try {
+        const used = await db.select({ id: enrollmentWorkouts.templateWorkoutId, wn: enrollmentWorkouts.weekNumber })
+          .from(enrollmentWorkouts)
+          .where(eq(enrollmentWorkouts.enrollmentId, targetEnrollment.id));
+        for (const u of used) {
+          const list = weeksByTemplate.get(u.id) || [];
+          if (!list.includes(u.wn)) list.push(u.wn);
+          weeksByTemplate.set(u.id, list);
+        }
+      } catch (e: any) {
+        console.error('[preview] could not read the weeks each workout is used in:', e?.message || e);
+      }
+      const flaggedByWorkout = new Map<number, any[]>();
+      for (const f of flaggedExercises) {
+        const list = flaggedByWorkout.get(f.workoutId) || [];
+        list.push({ exerciseInstanceId: f.exerciseInstanceId, exerciseId: f.exerciseId, inMain: f.inMain === true, tier: f.tier });
+        flaggedByWorkout.set(f.workoutId, list);
+      }
+      const planDrills = stopWorkoutIds.size > 0 ? recoveryDrillsFor(pool, allExercises as any[]) : [];
+      const planWorkouts = week1Workouts
+        .filter((w: any) => flaggedByWorkout.has(w.id))
+        .sort((a: any, b: any) => (a.weekNumber - b.weekNumber) || (a.dayNumber - b.dayNumber))
+        .map((w: any) => ({
+          id: w.id,
+          name: w.name || `Week ${w.weekNumber} Day ${w.dayNumber}`,
+          weekNumber: w.weekNumber,
+          dayNumber: w.dayNumber,
+          weeks: (weeksByTemplate.get(w.id) || [w.weekNumber]).slice().sort((a, b) => a - b),
+          mainTotal: mainTotalByWorkout.get(w.id) || 0,
+          unflaggedMain: unflaggedMainByWorkout.get(w.id) || [],
+          hasStop: stopWorkoutIds.has(w.id),
+          flagged: flaggedByWorkout.get(w.id) || [],
+        }));
+      const workoutPlan = {
+        minimum: MIN_MAIN_EXERCISES,
+        otherWorkouts: week1Workouts.length - planWorkouts.length,
+        sessions: recoverySessions.map((sn) => ({
+          exercises: sn.map((d) => ({ id: d.exerciseLibraryId, name: d.name, imageUrl: d.imageUrl, summary: d.summary })),
+        })),
+        block: planDrills.length > 0 ? {
+          note: pool.coachingNote ?? null,
+          exercises: planDrills.map((d) => ({ id: d.exerciseLibraryId, name: d.name, imageUrl: d.imageUrl, summary: d.summary, notes: d.notes })),
+        } : null,
+        workouts: planWorkouts,
+      };
+
       return res.json({
         // Per-instance rows, unchanged shape, so an older app build keeps working.
         flaggedExercises,
         patternExplain,
         recoveryBlock,
         recoveryDays,
+        // What happens to each workout. What the app uses now.
+        workoutPlan,
         // One row per exercise with its own ranked substitutes. What the app uses now.
         flaggedGroups,
         // Curated pool only. Older builds read this; newer ones read group.substitutes.

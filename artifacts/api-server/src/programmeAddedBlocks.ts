@@ -183,6 +183,8 @@ export async function addRecoverySessionBlocks(opts: {
   sessions: RecoveryDrill[][];
   /** Programme slots the same set of changes pauses. A paused exercise does not count as already in the workout. */
   pausedSlotIds?: number[];
+  /** Exercises being swapped INTO a workout by the same set of changes, by template workout. */
+  swappedIn?: Array<{ templateWorkoutId: number; exerciseLibraryId: number }>;
 }): Promise<{ workouts: number; blocks: number }> {
   const { modificationRecordId, enrollmentId } = opts;
   const sessions = (opts.sessions || []).filter((sn) => sn.length > 0);
@@ -195,7 +197,7 @@ export async function addRecoverySessionBlocks(opts: {
     await client.query('BEGIN');
 
     const ew = await client.query(
-      `SELECT id, week_number FROM enrollment_workouts
+      `SELECT id, week_number, template_workout_id FROM enrollment_workouts
         WHERE enrollment_id = $1 AND template_workout_id = ANY($2::int[])
         ORDER BY week_number, day_number, position, id`,
       [enrollmentId, templateWorkoutIds],
@@ -226,6 +228,14 @@ export async function addRecoverySessionBlocks(opts: {
       if (r.slot != null && pausedSlots.has(Number(r.slot))) continue;
       if (r.lib != null) hasId.get(r.wid)?.add(Number(r.lib));
       if (r.name) hasName.get(r.wid)?.add(nameKey(r.name));
+    }
+    // An exercise the same changes swap into the workout is already there too.
+    for (const r of ew.rows) {
+      for (const sw of opts.swappedIn || []) {
+        if (Number(sw.templateWorkoutId) === Number(r.template_workout_id) && Number.isInteger(sw.exerciseLibraryId)) {
+          hasId.get(r.id)?.add(sw.exerciseLibraryId);
+        }
+      }
     }
 
     // Where the main work starts in each workout: the session goes just before it.

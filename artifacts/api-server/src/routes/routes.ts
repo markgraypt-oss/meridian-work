@@ -594,6 +594,7 @@ import { rulesFromOutcome, poolFromOutcome, hasAnyCriteria, evaluateFlag, rankSu
 import { addRecoveryBlocks, addRecoverySessionBlocks, removeAddedBlocks } from '../programmeAddedBlocks';
 import { workoutsWithPainChanges, PAIN_CHANGES_MESSAGE } from '../painChangeLock';
 import { MIN_MAIN_EXERCISES, isMainSection, recoverySessionsFor, recoveryDayWorkoutIds } from '../recoveryDay';
+import { trainInsteadOptions, assignSwaps, swapSummary, standsAlone, SWAP_REPS, TRAIN_INSTEAD_MARK, type SwapSlot } from '../trainInstead';
 import { assessmentContextFor, resolveChecksForUser, RED_FLAGS, MOVEMENT_RESPONSES, outcomeIdsForSameArea } from '../bodyMapChecks';
 import { buildReduction } from '../programmeReduction';
 import { trackCalibrationEvent, trackRecoveryModeActivation, generateCalibrationReport, getLevel as getBurnoutLevel, writePhysiologicalSnapshot } from '../burnoutCalibration';
@@ -9614,6 +9615,9 @@ Rules:
         tier: 'stop' | 'easier' | null;
         pattern?: string | null;
         sets?: any;
+        /** How the slot is laid out, for the sets a "train this instead" swap gets. */
+        blockType?: string | null;
+        workoutType?: string | null;
       }> = [];
 
       // Workouts that hold at least one stopped exercise: the recovery block is
@@ -9685,10 +9689,22 @@ Rules:
               tier: flag.tier,
               pattern: flag.matched.movementPattern,
               sets: blockExercise.sets,
+              blockType: block.blockType ?? null,
+              workoutType: workout.workoutType ?? null,
             });
           }
         }
       }
+
+      // The area's recovery sessions. Read here because an exercise the
+      // recovery work already covers is not given a "train this instead" swap.
+      const recoverySessions = stopWorkoutIds.size > 0
+        ? await recoverySessionsFor({ areaName: ctx.bodyPart, rules, pool, allExercises: allExercises as any[] })
+        : [];
+      const recoveryIds = new Set<number>([
+        ...pool.substituteExerciseIds,
+        ...recoverySessions.flatMap((sn) => sn.map((d) => d.exerciseLibraryId)),
+      ]);
 
       // Group by exercise. The user is answering one question per exercise —
       // "what do I do instead of this?" — and the answer holds everywhere it
@@ -9717,6 +9733,9 @@ Rules:
           weekNumber: f.weekNumber,
           dayNumber: f.dayNumber,
           sets: f.sets,
+          inMain: f.inMain === true,
+          blockType: f.blockType ?? null,
+          workoutType: f.workoutType ?? null,
         });
       }
 
@@ -9725,9 +9744,42 @@ Rules:
       // same alternatives.
       const flaggedGroups = Array.from(groupMap.values()).map((g: any) => {
         const original = exerciseMap.get(g.exerciseId);
-        const substitutes = original
-          ? rankSubstitutes({ original: original as any, rules, pool, allExercises: allExercises as any[] })
+        // A stopped exercise: its "train this instead" swaps (../trainInstead).
+        // Main work only, and never an exercise the area's own recovery work
+        // covers: that one is paused and the recovery version goes in.
+        const mainInstances = g.instances.filter((i: any) => i.inMain);
+        const listSwaps = (g.tier === 'stop' && original && mainInstances.length > 0 && !recoveryIds.has(g.exerciseId))
+          ? trainInsteadOptions({
+              area: ctx.bodyPart, pattern: g.pattern, source: ctx.tiers.source, rules, pool,
+              byId: exerciseMap as any, programmeEquipment: program.equipment, originalId: g.exerciseId,
+            })
           : [];
+        const substitutes: any[] = g.tier === 'stop'
+          ? listSwaps.map((e: any) => {
+              // "3 x 10-12" when that is what every slot gets; otherwise just the reps.
+              const summaries = Array.from(new Set(mainInstances.map((i: any) =>
+                swapSummary(i.sets, e.id, standsAlone(i.blockType, i.workoutType)))));
+              const same = summaries.length === 1 ? summaries[0] : null;
+              const reason = same
+                ? `Train this instead. ${same}.`
+                : summaries.every((x) => x === null)
+                  ? 'Train this instead. Same sets as the exercise it replaces.'
+                  : `Train this instead. ${SWAP_REPS} reps.`;
+              return {
+                id: e.id,
+                name: e.name,
+                imageUrl: e.imageUrl || (e.muxPlaybackId ? `https://image.mux.com/${e.muxPlaybackId}/thumbnail.png?width=200` : null),
+                movementPatterns: e.movement || [],
+                equipment: e.equipment || [],
+                source: 'curated' as const,
+                reason,
+                score: 0,
+                trainInstead: true,
+              };
+            })
+          : (original
+            ? rankSubstitutes({ original: original as any, rules, pool, allExercises: allExercises as any[] })
+            : []);
         // The third option: keep the movement, do less of it. Built per
         // instance, because the same lift can be prescribed differently in
         // week 1 and week 6, and a single summary would be a lie for one of
@@ -9776,7 +9828,8 @@ Rules:
       try {
         const { judgeSwaps } = await import('../coach/swapJudge');
         const verdicts = await judgeSwaps(
-          flaggedGroups.map((g: any) => {
+          // "Train this instead" swaps are a fixed, approved list: not re-ordered.
+          flaggedGroups.filter((g: any) => g.tier !== 'stop').map((g: any) => {
             const o: any = exerciseMap.get(g.exerciseId) || null;
             return {
               exerciseId: g.exerciseId,
@@ -9823,7 +9876,7 @@ Rules:
       // a swap that has been described once anywhere in the app is free after.
       try {
         const { getSwapLines, swapLineKey } = await import('../coach/swapVoice');
-        const pairs = flaggedGroups.flatMap((g: any) =>
+        const pairs = flaggedGroups.filter((g: any) => g.tier !== 'stop').flatMap((g: any) =>
           (g.substitutes || []).map((sub: any) => ({
             outcomeId,
             originalExerciseId: g.exerciseId,
@@ -9836,6 +9889,7 @@ Rules:
           })));
         const voiced = await getSwapLines(pairs);
         for (const g of flaggedGroups) {
+          if (g.tier === 'stop') continue;
           for (const sub of (g.substitutes || [])) {
             const line = voiced.get(swapLineKey({
               outcomeId,
@@ -9892,9 +9946,6 @@ Rules:
           && (stoppedMainByWorkout.get(w.id) || 0) > 0
           && ((mainTotalByWorkout.get(w.id) || 0) - (stoppedMainByWorkout.get(w.id) || 0)) < MIN_MAIN_EXERCISES)
         .sort((a: any, b: any) => (a.weekNumber - b.weekNumber) || (a.dayNumber - b.dayNumber));
-      const recoverySessions = stopWorkoutIds.size > 0
-        ? await recoverySessionsFor({ areaName: ctx.bodyPart, rules, pool, allExercises: allExercises as any[] })
-        : [];
       const recoveryDayGroups = new Map<number, { exercises: any[]; workouts: any[] }>();
       const recoveryDayWorkoutIdSet = new Set<number>();
       if (recoverySessions.length > 0) {
@@ -9980,6 +10031,9 @@ Rules:
           unflaggedMain: unflaggedMainByWorkout.get(w.id) || [],
           hasStop: stopWorkoutIds.has(w.id),
           flagged: flaggedByWorkout.get(w.id) || [],
+          // Every exercise in the workout that is not on the stop list. The app
+          // uses it to give each swap to a workout once (trainInstead.assignSwaps).
+          libraryIds: Array.from(libraryIdsByWorkout.get(w.id) || []),
         }));
       const workoutPlan = {
         minimum: MIN_MAIN_EXERCISES,
@@ -10226,6 +10280,12 @@ Rules:
         tier: 'stop' | 'easier' | null;
         /** The slot's prescription, so a reduction is recomputed here, never trusted from the client. */
         sets: unknown;
+        /** The exercise the member has in the slot now (the template's, or an earlier swap). */
+        currentExerciseId: number;
+        /** The movement it was flagged for. */
+        pattern: string | null;
+        /** Main work, not warm-up or cool-down. */
+        inMain: boolean;
       };
       const slotMap = new Map<number, SlotInfo>();
 
@@ -10256,6 +10316,9 @@ Rules:
               flagReason,
               tier: flag.tier,
               sets: blockExercise.sets,
+              currentExerciseId: evalExercise.id,
+              pattern: flag.matched?.movementPattern ?? null,
+              inMain: isMainSection(block.section),
             });
           }
         }
@@ -10277,6 +10340,72 @@ Rules:
       // Collected here and written in ONE insert below — sixty single-row
       // inserts to a remote database is most of what made this slow.
       const pendingRows: any[] = [];
+
+      // ── "Train this instead" (../trainInstead): a stopped exercise swapped
+      // for one from Mark's lists. Worked out for the whole request before any
+      // row is written, because each swap goes into a workout once: two squat
+      // exercises in one workout get the first and the second choice, a third
+      // is paused. Same rules as /preview, recomputed here from the member's
+      // own assessment; the client's word is not taken for any of it.
+      const anyStopSlot = Array.from(slotMap.values()).some((sl) => sl.isFlagged && sl.tier === 'stop');
+      const allRecoverySessions = anyStopSlot
+        ? await recoverySessionsFor({ areaName: ctx.bodyPart, rules, pool, allExercises: allExercises as any[] })
+        : [];
+      const recoveryIds = new Set<number>([
+        ...pool.substituteExerciseIds,
+        ...allRecoverySessions.flatMap((sn) => sn.map((d) => d.exerciseLibraryId)),
+      ]);
+      const listOptionCache = new Map<number, number[]>();
+      const listOptionsFor = (sl: SlotInfo): number[] => {
+        if (!(sl.isFlagged && sl.tier === 'stop') || !sl.inMain || recoveryIds.has(sl.currentExerciseId)) return [];
+        let ids = listOptionCache.get(sl.currentExerciseId);
+        if (!ids) {
+          ids = trainInsteadOptions({
+            area: ctx.bodyPart, pattern: sl.pattern, source: ctx.tiers.source, rules, pool,
+            byId: exerciseMap as any, programmeEquipment: program.equipment, originalId: sl.currentExerciseId,
+          }).map((e) => e.id);
+          listOptionCache.set(sl.currentExerciseId, ids);
+        }
+        return ids;
+      };
+      const firstSelectionBySlot = new Map<number, any>();
+      for (const sel of selectionList) {
+        const id = Number(sel?.exerciseInstanceId);
+        if (Number.isInteger(id) && !firstSelectionBySlot.has(id)) firstSelectionBySlot.set(id, sel);
+      }
+      // What each workout keeps: everything not on the stop list, and any
+      // stopped exercise the member left as it is.
+      const presentByWorkout = new Map<number, Set<number>>();
+      const swapSlotsByWorkout = new Map<number, SwapSlot[]>();
+      // slot -> the swap it gets, or null when it is paused instead.
+      const listSwapBySlot = new Map<number, number | null>();
+      for (const [slotId, sl] of slotMap) {
+        const sel = firstSelectionBySlot.get(slotId);
+        const stopped = sl.isFlagged && sl.tier === 'stop';
+        if (!stopped || !sel) {
+          if (!presentByWorkout.has(sl.workoutId)) presentByWorkout.set(sl.workoutId, new Set());
+          presentByWorkout.get(sl.workoutId)!.add(sl.currentExerciseId);
+          continue;
+        }
+        const wantsSwap = sel.action !== 'reduce' && sel.action !== 'rest' && sel.action !== 'remove';
+        const chosen = Number(sel.chosenSubstituteExerciseId);
+        const optionIds = listOptionsFor(sl);
+        if (!wantsSwap) continue;
+        if (!sl.inMain) {
+          // A swap is for main work. The same exercise in a warm-up or
+          // cool-down is paused.
+          listSwapBySlot.set(slotId, null);
+          continue;
+        }
+        if (!optionIds.includes(chosen)) continue;
+        if (!swapSlotsByWorkout.has(sl.workoutId)) swapSlotsByWorkout.set(sl.workoutId, []);
+        swapSlotsByWorkout.get(sl.workoutId)!.push({ slotId, chosenId: chosen, optionIds });
+      }
+      for (const [workoutId, slots] of swapSlotsByWorkout) {
+        for (const [slotId, pick] of assignSwaps(slots, presentByWorkout.get(workoutId) || [])) {
+          listSwapBySlot.set(slotId, pick);
+        }
+      }
 
       for (const selection of selectionList) {
         const slotId = selection?.exerciseInstanceId;
@@ -10322,6 +10451,45 @@ Rules:
             originalExerciseId: slotInfo.originalExerciseId,
             substitutedExerciseId: null,
             action: 'rest',
+            matchedOutcomeId: outcomeId,
+            flaggingReason: slotInfo.flagReason,
+          });
+          substitutionsApplied++;
+          continue;
+        }
+
+        // ── Train this instead: a stopped exercise takes a swap from the lists
+        // and nothing else. Its sets and reps are worked out when the workout
+        // is read (trainInstead.withSwapPrescription), so every week is right.
+        if (action === 'swap' && slotInfo.tier === 'stop') {
+          if (seenSlotIds.has(slotId) || !listSwapBySlot.has(slotId)) {
+            // A repeat, or an exercise that is not on this slot's list.
+            substitutionsFailed++;
+            continue;
+          }
+          seenSlotIds.add(slotId);
+          const swapId = listSwapBySlot.get(slotId);
+          pendingRows.push(swapId == null ? {
+            // Both choices are already in this workout: paused instead.
+            modificationRecordId: recordId,
+            mainProgrammeEnrollmentId: targetEnrollment.id,
+            workoutId: slotInfo.workoutId,
+            exerciseInstanceId: slotId,
+            originalExerciseId: slotInfo.originalExerciseId,
+            substitutedExerciseId: null,
+            action: 'rest',
+            matchedOutcomeId: outcomeId,
+            flaggingReason: slotInfo.flagReason,
+          } : {
+            modificationRecordId: recordId,
+            mainProgrammeEnrollmentId: targetEnrollment.id,
+            workoutId: slotInfo.workoutId,
+            exerciseInstanceId: slotId,
+            originalExerciseId: slotInfo.originalExerciseId,
+            substitutedExerciseId: swapId,
+            action: 'swap',
+            reductionTier: TRAIN_INSTEAD_MARK,
+            originalSets: slotInfo.sets,
             matchedOutcomeId: outcomeId,
             flaggingReason: slotInfo.flagReason,
           });
@@ -10453,7 +10621,7 @@ Rules:
         const pausedSlotIds: number[] = pendingRows
           .filter((row) => row.action === 'rest')
           .map((row) => row.exerciseInstanceId);
-        const sessions = await recoverySessionsFor({ areaName: ctx.bodyPart, rules, pool, allExercises: allExercises as any[] });
+        const sessions = allRecoverySessions;
         const dayWorkoutIds = sessions.length > 0 ? await recoveryDayWorkoutIds(stopWorkoutIds, pausedSlotIds) : [];
         if (dayWorkoutIds.length > 0) {
           const days = await addRecoverySessionBlocks({
@@ -10462,6 +10630,9 @@ Rules:
             templateWorkoutIds: dayWorkoutIds,
             sessions,
             pausedSlotIds,
+            swappedIn: pendingRows
+              .filter((row) => row.action === 'swap' && row.substitutedExerciseId)
+              .map((row) => ({ templateWorkoutId: row.workoutId, exerciseLibraryId: row.substitutedExerciseId })),
           });
           recoveryDayCount = days.workouts;
         }

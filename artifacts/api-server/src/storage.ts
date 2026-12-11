@@ -424,6 +424,7 @@ import { calculateServerWorkoutDuration } from "./workoutDuration";
 import { describeSets } from "./programmeReduction";
 import { removeAddedBlocks, removeAddedBlocksFromRestoredWorkouts } from "./programmeAddedBlocks";
 import { workoutsWithPainChanges } from "./painChangeLock";
+import { isTrainInsteadMark, withSwapPrescription, withSwapRest } from "./trainInstead";
 
 /**
  * The programme slot a workout exercise came from, or null when it has none.
@@ -649,7 +650,7 @@ export interface IStorage {
   
   // Enrollment-aware workout blocks (applies user-specific substitutions)
   getProgrammeWorkoutBlocksForEnrollment(workoutId: number, enrollmentId: number): Promise<any[]>;
-  getActiveSubstitutionMappings(enrollmentId: number): Promise<Map<number, {substitutedExerciseId: number, exerciseName: string, imageUrl: string | null, muxPlaybackId: string | null}>>;
+  getActiveSubstitutionMappings(enrollmentId: number): Promise<Map<number, {substitutedExerciseId: number, exerciseName: string, imageUrl: string | null, muxPlaybackId: string | null, trainInstead?: boolean}>>;
   
   getActiveVolumeReductions(enrollmentId: number): Promise<Map<number, { reducedSets: any; originalSets: any; tier: string | null; reason: string | null }>>;
   getActiveRestedSlots(enrollmentId: number): Promise<Set<number>>;
@@ -3448,14 +3449,14 @@ export class DatabaseStorage implements IStorage {
       
       // Apply substitutions to blocks
       if (substitutions.size > 0) {
-        blocks = blocks.map(block => ({
+        blocks = blocks.map(block => withSwapRest({
           ...block,
           exercises: (block.exercises || []).map((exercise: any) => {
             // Check by the template slot (the original programme_block_exercise id)
             const exerciseKey = templateSlotKey(exercise);
             const sub = exerciseKey == null ? undefined : substitutions.get(exerciseKey);
             if (sub) {
-              return {
+              const swapped = {
                 ...exercise,
                 exerciseLibraryId: sub.substitutedExerciseId,
                 exerciseName: sub.exerciseName,
@@ -3465,10 +3466,14 @@ export class DatabaseStorage implements IStorage {
                 isSubstituted: true,
                 originalExerciseId: exercise.exerciseLibraryId,
               };
+              // A "train this instead" swap brings its own sets and reps.
+              return sub.trainInstead
+                ? withSwapPrescription(swapped, sub.substitutedExerciseId, block.blockType, ew.workoutType)
+                : swapped;
             }
             return exercise;
           }),
-        }));
+        }, ew.workoutType));
       }
       
       // Rested slots: the movement was stopped after an assessment and nothing
@@ -8904,7 +8909,7 @@ export class DatabaseStorage implements IStorage {
 
   // Get active substitution mappings for an enrollment (for applying at read-time)
   // Aggregates all accepted modifications, using the most recent substitution per exercise instance
-  async getActiveSubstitutionMappings(enrollmentId: number): Promise<Map<number, {substitutedExerciseId: number, exerciseName: string, imageUrl: string | null, muxPlaybackId: string | null}>> {
+  async getActiveSubstitutionMappings(enrollmentId: number): Promise<Map<number, {substitutedExerciseId: number, exerciseName: string, imageUrl: string | null, muxPlaybackId: string | null, trainInstead?: boolean}>> {
     // Get all active (non-archived) accepted modification records for this enrollment
     // Records with clearedAt set are considered archived/historical
     const acceptedRecords = await db
@@ -8928,6 +8933,8 @@ export class DatabaseStorage implements IStorage {
       .select({
         exerciseInstanceId: exerciseSubstitutionMappings.exerciseInstanceId,
         substitutedExerciseId: exerciseSubstitutionMappings.substitutedExerciseId,
+        // 'train_instead' on a swap made from the "train this instead" lists (trainInstead.ts).
+        mark: exerciseSubstitutionMappings.reductionTier,
         createdAt: exerciseSubstitutionMappings.createdAt,
         exerciseName: exerciseLibrary.name,
         imageUrl: exerciseLibrary.imageUrl,
@@ -8948,7 +8955,7 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(exerciseSubstitutionMappings.createdAt));
     
     // Use Map to keep only the most recent substitution per exercise instance
-    const result = new Map<number, {substitutedExerciseId: number, exerciseName: string, imageUrl: string | null, muxPlaybackId: string | null}>();
+    const result = new Map<number, {substitutedExerciseId: number, exerciseName: string, imageUrl: string | null, muxPlaybackId: string | null, trainInstead?: boolean}>();
     for (const m of mappings) {
       // substituted_exercise_id is nullable now that reductions share this table.
       // The query above is already filtered to swaps, so this is belt and braces.
@@ -8960,6 +8967,7 @@ export class DatabaseStorage implements IStorage {
           exerciseName: m.exerciseName || '',
           imageUrl: m.imageUrl,
           muxPlaybackId: m.muxPlaybackId,
+          trainInstead: isTrainInsteadMark(m.mark),
         });
       }
     }
@@ -9426,14 +9434,14 @@ export class DatabaseStorage implements IStorage {
     }
     
     // Apply substitutions to exercises
-    return blocks.map(block => ({
+    return blocks.map(block => withSwapRest({
       ...block,
       exercises: block.exercises.map((exercise: any) => {
         // For snapshot data, check by templateExerciseId; for template data, check by id
         const exerciseKey = templateSlotKey(exercise);
         const sub = exerciseKey == null ? undefined : substitutions.get(exerciseKey);
         if (sub) {
-          return {
+          const swapped = {
             ...exercise,
             exerciseLibraryId: sub.substitutedExerciseId,
             exerciseName: sub.exerciseName,
@@ -9442,10 +9450,14 @@ export class DatabaseStorage implements IStorage {
             isSubstituted: true,
             originalExerciseId: exercise.exerciseLibraryId,
           };
+          // A "train this instead" swap brings its own sets and reps.
+          return sub.trainInstead
+            ? withSwapPrescription(swapped, sub.substitutedExerciseId, block.blockType, enrolledWorkout[0]?.workoutType)
+            : swapped;
         }
         return exercise;
       }),
-    }));
+    }, enrolledWorkout[0]?.workoutType));
   }
 
   async createProgrammeWorkoutBlock(block: any): Promise<any> {

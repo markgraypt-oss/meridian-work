@@ -300,6 +300,21 @@ export default function AdminCompanies() {
     enabled: !!user && !!selectedCompanyId,
   });
 
+  // Support card: group counts only, empty below the 10-person floor.
+  const { data: supportStats } = useQuery<{
+    belowFloor: boolean; floor: number; users: number; days: number;
+    shown?: number; supportOpened?: number; helplineOpened?: number; dismissed?: number;
+    byBenefit?: { title: string; opens: number }[];
+  }>({
+    queryKey: ["/api/admin/companies", selectedCompanyId, "support-card-stats"],
+    queryFn: async () => {
+      const res = await fetch(`/api/admin/companies/${selectedCompanyId}/support-card-stats?days=90`, { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to fetch support card stats");
+      return res.json();
+    },
+    enabled: !!user && !!selectedCompanyId,
+  });
+
   // Keep the editable copy fields in step with whichever company is selected.
   useEffect(() => {
     setWellbeingCopy({
@@ -1280,6 +1295,49 @@ export default function AdminCompanies() {
                       </Badge>
                     ))}
                   </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Support card use, last 90 days. Group counts only; no person is identifiable,
+              and nothing shows until the company has at least 10 users. */}
+          <Card className="border-border">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm font-semibold text-foreground flex items-center gap-2">
+                <Heart className="h-4 w-4 text-[#b8874a]" />
+                Support card use (last 90 days)
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {!supportStats ? (
+                <p className="text-sm text-muted-foreground">Loading...</p>
+              ) : supportStats.belowFloor ? (
+                <p className="text-sm text-muted-foreground">
+                  Counts show once the company has {supportStats.floor} users. It has {supportStats.users}.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {[
+                      ["Card shown", supportStats.shown],
+                      ["Company support opened", supportStats.supportOpened],
+                      ["Helpline opened", supportStats.helplineOpened],
+                      ["Not now", supportStats.dismissed],
+                    ].map(([label, n]) => (
+                      <div key={label as string} className="rounded-lg border border-border p-3">
+                        <p className="text-xl font-semibold text-foreground">{n as number}</p>
+                        <p className="text-xs text-muted-foreground">{label}</p>
+                      </div>
+                    ))}
+                  </div>
+                  {supportStats.byBenefit && supportStats.byBenefit.length > 0 && (
+                    <div className="text-xs text-muted-foreground space-y-1">
+                      {supportStats.byBenefit.map((b) => (
+                        <p key={b.title}>{b.title}: {b.opens} opened</p>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </CardContent>

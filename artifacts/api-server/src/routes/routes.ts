@@ -12,6 +12,7 @@ import { getDuePrompt, recordPromptEvent, validateAnswers, wantsReview, emailMar
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { registerNotificationRoutes } from "../notificationsRoutes";
 import { registerCommunityRoutes } from "../community";
+import { registerSupportCardRoutes } from "../supportCard";
 import { notify, sendWellbeingContactEmail, sendWellbeingTestEmail } from "../notifications";
 import {
   recordEngagementActivity,
@@ -1294,6 +1295,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // claude/community-phase1-build-spec-10aug.md.
   // ==========================================================================
   registerCommunityRoutes(app);
+
+  // Support card: company mental health support shown when a person's
+  // Burnout Index is Overloaded or rising. Anonymous tap counts. See supportCard.ts.
+  registerSupportCardRoutes(app, requireAdmin);
 
   // Presigned upload URL endpoint used by the shared uploadImageFile client
   // helper. Used by both admin flows (e.g. New Position) and authenticated

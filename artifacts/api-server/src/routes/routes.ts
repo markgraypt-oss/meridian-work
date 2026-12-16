@@ -16103,6 +16103,22 @@ Rules:
     }
   });
 
+  // Admin: write the Lab video write-ups (description when blank, summary,
+  // key takeaways, transcript) from the Mux auto-captions, on THIS server's
+  // database. Only rows with a Mux video and no write-up yet are touched;
+  // a video whose captions are not ready yet is skipped and picked up next run.
+  app.post('/api/admin/content-writeups/backfill', isAuthenticated, requireAdmin, async (req: any, res) => {
+    try {
+      const { runWriteupBackfill } = await import('../contentWriteups');
+      const r: any = await runWriteupBackfill({ dryRun: false, force: req.body?.force === true });
+      const { proposals, ...report } = r || {};
+      res.json(report);
+    } catch (error: any) {
+      console.error("Error running content write-ups backfill:", error);
+      res.status(500).json({ message: error?.message || "Failed to run write-ups backfill" });
+    }
+  });
+
   // Admin: Sync video durations from Mux for all content without duration
   app.post('/api/admin/sync-mux-durations', isAuthenticated, requireAdmin, async (req: any, res) => {
     try {

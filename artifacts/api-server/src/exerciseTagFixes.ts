@@ -152,3 +152,34 @@ export async function fixDowelHipHingeNameOnce(): Promise<void> {
     console.error('[startup-migration] dowel name fix failed:', e?.message || e);
   }
 }
+
+/**
+ * "Machine Row - Neutral" (id 906) had no movement tag and no equipment tag, so
+ * the app could not see it as a row or as a machine. Mark, 17 Dec 2026: add
+ * "Horizontal Pull" and "Machine". It is the second step for a sore shoulder
+ * with painful rows (trainInstead.ts). Matched on id AND name. Runs once.
+ */
+const MACHINE_ROW_FLAG = 'exercise_tags_machine_row_neutral_v1';
+let machineRowRan = false;
+
+export async function tagMachineRowNeutralOnce(): Promise<void> {
+  if (machineRowRan) return;
+  machineRowRan = true;
+  try {
+    await pool.query(`CREATE TABLE IF NOT EXISTS system_flags (key text PRIMARY KEY, created_at timestamp DEFAULT now())`);
+    const seen = await pool.query(`SELECT 1 FROM system_flags WHERE key = $1 LIMIT 1`, [MACHINE_ROW_FLAG]);
+    if ((seen.rowCount ?? 0) > 0) return;
+    const r = await pool.query(
+      `UPDATE exercise_library SET
+          movement = CASE WHEN 'Horizontal Pull' = ANY(COALESCE(movement, '{}'::text[])) THEN movement
+                          ELSE array_append(COALESCE(movement, '{}'::text[]), 'Horizontal Pull'::text) END,
+          equipment = CASE WHEN 'Machine' = ANY(COALESCE(equipment, '{}'::text[])) THEN equipment
+                           ELSE array_append(COALESCE(equipment, '{}'::text[]), 'Machine'::text) END
+        WHERE id = 906 AND name = 'Machine Row - Neutral'`,
+    );
+    console.log(`[startup-migration] Machine Row - Neutral tags: ${r.rowCount ?? 0} exercise updated`);
+    await pool.query(`INSERT INTO system_flags (key) VALUES ($1) ON CONFLICT (key) DO NOTHING`, [MACHINE_ROW_FLAG]);
+  } catch (e: any) {
+    console.error('[startup-migration] Machine Row - Neutral tags failed:', e?.message || e);
+  }
+}

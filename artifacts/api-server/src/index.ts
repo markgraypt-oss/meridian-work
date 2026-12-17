@@ -116,6 +116,11 @@ if (Number.isNaN(port) || port <= 0) {
           import("./exerciseTagFixes").then(({ fixDowelHipHingeNameOnce }) =>
             fixDowelHipHingeNameOnce(),
           ).catch((e: any) => logger.error({ e }, "[startup-migration] dowel name fix failed"));
+          // Exercise library: "Machine Row - Neutral" gets its missing tags
+          // (Horizontal Pull, Machine). Once per database.
+          import("./exerciseTagFixes").then(({ tagMachineRowNeutralOnce }) =>
+            tagMachineRowNeutralOnce(),
+          ).catch((e: any) => logger.error({ e }, "[startup-migration] Machine Row - Neutral tags failed"));
           // Recovery blocks: take out any added exercise a workout already had
           // (Cat Cow twice in one warm-up). Once per database.
           import("./programmeAddedBlocks").then(({ removeDuplicateAddedBlocksOnce }) =>

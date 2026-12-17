@@ -29,9 +29,25 @@
  *
  * Jumping and running, calf raises, hip flexor drills and core work on a sore
  * lower back have no row: they are paused, as before.
+ *
+ * BATCH 2 (17 Dec 2026): shoulder, neck, upper back, elbow, wrist and hand.
+ * Mark's correction to the first draft: swapping by whole movement is too
+ * broad. "Rows" covers a barbell row and a machine row. So these areas use
+ * LADDERS, not flat lists (claude/train-this-instead-batch2-research-11dec.md):
+ *   - Step down inside the movement first (a gentler row for a painful row),
+ *     change the movement last. A step marked `same` is a gentler version of
+ *     the painful movement, so rule 3 does not drop it.
+ *   - A ladder is for one kind of exercise (presses, push-ups, rows, pull-ups
+ *     and pulldowns), matched on the exercise's name. A lateral raise is filed
+ *     under "Horizontal Push" but is not a press: it has no ladder and is
+ *     paused, as before. So is an exercise that is two movements at once
+ *     (a lunge with an overhead press).
+ *   - The member starts from the step after the one they are already on. An
+ *     exercise that is already a gentle version (a cable row) skips the
+ *     gentle steps.
  */
 
-import { evaluateFlag, type ExerciseLike, type FlaggingRules, type SubstitutionPool } from "./programmeSubstitution";
+import { evaluateFlag, realPatterns, type ExerciseLike, type FlaggingRules, type SubstitutionPool } from "./programmeSubstitution";
 
 /** Written to exercise_substitution_mappings.reduction_tier on a swap row made from these lists. */
 export const TRAIN_INSTEAD_MARK = 'train_instead';
@@ -41,9 +57,39 @@ const LEG_CURL = 1367;      // Machine Leg Curl (the seated machine)
 const LEG_EXTENSION = 555;  // Leg Extension Machine
 const HIP_ABDUCTION = 172;  // Banded Side-Lying Hip Abduction
 const SPLIT_SQUAT = 357;    // Dumbbell Split Squat
+// Batch 2
+const LANDMINE_PRESS = 461;       // Half-Kneeling Landmine Press
+const NEUTRAL_DB_PRESS = 463;     // Half-Kneeling Neutral Grip Dumbbell Press
+const FLOOR_PRESS = 399;          // Dumbbell Floor Press
+const INCLINE_PUSH_UP = 513;      // Incline Push Up
+const CS_DB_ROW = 277;            // Chest Supported Dumbbell Row
+const PULLDOWN_45 = 453;          // Half-Kneeling 45° Single Arm Pulldown
+const BAND_SA_PULLDOWN = 122;     // Band Straight Arm Pulldown
+const SINGLE_CABLE_ROW = 1245;    // Seated Single Cable Row
+const MACHINE_ROW = 906;          // Machine Row - Neutral (no video on 17 Dec 2026)
+const CS_SINGLE_CABLE_ROW = 280;  // Chest Supported Single Cable Row
+const NEUTRAL_CABLE_ROW = 1238;   // Seated Neutral Grip Cable Row
+const SIDE_LYING_ER = 700;        // Side-Lying Dumbbell External Rotation
+const DEAD_BUG = 300;             // Dead Bug
+const PALLOF = 465;               // Half-Kneeling Pallof Press
 
 /** Done one side at a time, so the reps read "10-12 each side". */
-const EACH_SIDE = new Set<number>([HIP_ABDUCTION, SPLIT_SQUAT]);
+const EACH_SIDE = new Set<number>([
+  HIP_ABDUCTION, SPLIT_SQUAT,
+  LANDMINE_PRESS, NEUTRAL_DB_PRESS, PULLDOWN_45, SINGLE_CABLE_ROW, CS_SINGLE_CABLE_ROW, SIDE_LYING_ER, DEAD_BUG, PALLOF,
+]);
+
+/**
+ * Reps for a swap that is not 10-12. External rotation and the straight arm
+ * pulldown: 12-15 (claude/mobility-corrective-research.md, cuff work 2-3 x
+ * 12-15). Dead Bug 8 and Pallof press 10: the doses in Mark's own programmes.
+ */
+const REPS_BY_ID: Record<number, string> = {
+  [SIDE_LYING_ER]: '12-15',
+  [BAND_SA_PULLDOWN]: '12-15',
+  [DEAD_BUG]: '8',
+  [PALLOF]: '10',
+};
 
 /** Body area -> the paused exercise's movement -> [first choice, second choice]. */
 const LISTS: Record<string, Record<string, number[]>> = {
@@ -90,6 +136,159 @@ const ALWAYS_OK_FOR_AREA: Record<string, number[]> = {
   lower_back: [GLUTE_BRIDGE],
 };
 
+// ── Batch 2 ladders ──────────────────────────────────────────────────────────
+
+interface Step {
+  id: number;
+  /** A gentler version of the painful movement itself. Rule 3 does not drop it. */
+  same?: boolean;
+  /** Used in this step's place while the step's own exercise has no video or picture. */
+  untilVideo?: number;
+  /** Only when no earlier `same` step made it (the programme has no cable or machine). */
+  fallback?: boolean;
+}
+interface Ladder {
+  /** The kind of exercise the ladder is for, matched on its name. */
+  when: RegExp;
+  not?: RegExp;
+  /** The exercise is already a gentle version: skip the `same` steps. */
+  gentleAlready?: (e: ExerciseLike) => boolean;
+  steps: Step[];
+}
+
+const same = (id: number, extra: Partial<Step> = {}): Step => ({ id, same: true, ...extra });
+const move = (id: number): Step => ({ id });
+
+const ANY = /./;
+const OVERHEAD_PRESS = /press/i;
+const NOT_A_PRESS = /french|prone/i;         // a triceps exercise; a face-down mobility drill
+const PUSH_UP = /push[\s-]?up/i;
+const PRESS_AWAY = /press|\bdips?\b|fly|pec deck/i;
+const PULL_UP_OR_DOWN = /pull[\s-]?ups?\b|chin[\s-]?ups?\b|pull[\s-]?down/i;
+const ROW = /\brows?\b/i;
+
+const kitOf = (e: ExerciseLike) => (e.equipment || []).map((k) => String(k).toLowerCase());
+const named = (rx: RegExp) => (e: ExerciseLike) => rx.test(e.name || '');
+/** A cable, machine or band row: already at the gentle end of the bible's row ladder. */
+const gentleRow = (e: ExerciseLike) =>
+  /machine row/i.test(e.name || '') || kitOf(e).some((k) => k === 'cable' || k === 'machine' || k.includes('band'));
+
+const SHOULDER_GIRDLE_OVERHEAD: Ladder = {
+  when: OVERHEAD_PRESS, not: NOT_A_PRESS, gentleAlready: named(/landmine|half-kneeling/i),
+  steps: [same(LANDMINE_PRESS), move(FLOOR_PRESS), move(CS_DB_ROW)],
+};
+const SHOULDER_GIRDLE_PULLDOWN: Ladder = {
+  when: PULL_UP_OR_DOWN, gentleAlready: named(/straight arm/i),
+  steps: [same(PULLDOWN_45), move(CS_DB_ROW), move(SIDE_LYING_ER)],
+};
+const SHOULDER_GIRDLE_ROW: Ladder = {
+  when: ROW, gentleAlready: (e) => /chest supported/i.test(e.name || '') || gentleRow(e),
+  steps: [same(CS_DB_ROW), same(SINGLE_CABLE_ROW), move(SIDE_LYING_ER)],
+};
+// Deadlifts and the like, where the weight hangs from the arms. A hip thrust or
+// a back extension carries the "Hip Hinge" tag too but has no ladder here.
+const HINGE_NOTHING_IN_THE_HANDS: Ladder = {
+  when: /deadlift|\brdl\b|romanian|rack pull|good morning|swing/i,
+  steps: [same(GLUTE_BRIDGE), move(LEG_CURL)],
+};
+
+/** Body area -> the paused exercise's movement -> ladders (the first whose `when` fits is used). */
+const LADDERS: Record<string, Record<string, Ladder[]>> = {
+  shoulder: {
+    'Vertical Push': [{
+      when: OVERHEAD_PRESS, not: NOT_A_PRESS, gentleAlready: named(/landmine|half-kneeling/i),
+      steps: [same(LANDMINE_PRESS), same(NEUTRAL_DB_PRESS), move(FLOOR_PRESS)],
+    }],
+    'Horizontal Push': [
+      { when: PUSH_UP, gentleAlready: named(/incline|knees/i),
+        steps: [same(INCLINE_PUSH_UP), same(FLOOR_PRESS), move(CS_DB_ROW)] },
+      { when: PRESS_AWAY, gentleAlready: named(/floor press/i),
+        steps: [same(FLOOR_PRESS), same(LANDMINE_PRESS), move(CS_DB_ROW)] },
+    ],
+    'Vertical Pull': [{
+      when: PULL_UP_OR_DOWN, gentleAlready: named(/straight arm/i),
+      steps: [same(PULLDOWN_45), same(BAND_SA_PULLDOWN), move(CS_DB_ROW)],
+    }],
+    'Horizontal Pull': [{
+      when: ROW, gentleAlready: gentleRow,
+      steps: [
+        same(SINGLE_CABLE_ROW),
+        same(MACHINE_ROW, { untilVideo: CS_SINGLE_CABLE_ROW }),
+        same(CS_DB_ROW, { fallback: true }),
+        move(SIDE_LYING_ER),
+      ],
+    }],
+  },
+  neck: {
+    'Vertical Push': [SHOULDER_GIRDLE_OVERHEAD],
+    'Vertical Pull': [SHOULDER_GIRDLE_PULLDOWN],
+    'Horizontal Pull': [SHOULDER_GIRDLE_ROW],
+    'Hip Hinge': [HINGE_NOTHING_IN_THE_HANDS],
+    'Carry': [{ when: ANY, steps: [move(DEAD_BUG), move(PALLOF)] }],
+  },
+  upper_back: {
+    'Vertical Push': [SHOULDER_GIRDLE_OVERHEAD],
+    'Vertical Pull': [SHOULDER_GIRDLE_PULLDOWN],
+    'Horizontal Pull': [SHOULDER_GIRDLE_ROW],
+    'Hip Hinge': [HINGE_NOTHING_IN_THE_HANDS],
+    'Horizontal Push': [{
+      when: /press|\bdips?\b|fly|pec deck|push[\s-]?up/i, gentleAlready: named(/floor press/i),
+      steps: [same(FLOOR_PRESS), same(LANDMINE_PRESS), move(CS_DB_ROW)],
+    }],
+  },
+  // Grip and palm-down lifting are what aggravate a sore elbow, so the gentle
+  // version is the palms-in one. Curls and tricep work have no ladder.
+  elbow: {
+    'Horizontal Pull': [{ when: ROW, gentleAlready: named(/neutral/i), steps: [same(NEUTRAL_CABLE_ROW)] }],
+    'Vertical Pull': [{ when: PULL_UP_OR_DOWN, steps: [same(PULLDOWN_45)] }],
+    'Horizontal Push': [{
+      when: /press|\bdips?\b|push[\s-]?up/i, gentleAlready: named(/floor press/i),
+      steps: [same(FLOOR_PRESS), move(CS_DB_ROW)],
+    }],
+    'Vertical Push': [{
+      when: OVERHEAD_PRESS, not: NOT_A_PRESS, gentleAlready: named(/neutral/i),
+      steps: [same(NEUTRAL_DB_PRESS), move(CS_DB_ROW)],
+    }],
+  },
+  // A dumbbell held palms in keeps the wrist straight. Pulling, gripping and
+  // curls have no ladder: every step down is still a grip.
+  wrist_hand: {
+    'Horizontal Push': [{
+      when: /press|\bdips?\b|push[\s-]?up/i, gentleAlready: named(/floor press/i),
+      steps: [same(FLOOR_PRESS), move(CS_DB_ROW)],
+    }],
+    'Vertical Push': [{
+      when: OVERHEAD_PRESS, not: NOT_A_PRESS, gentleAlready: named(/neutral/i),
+      steps: [same(NEUTRAL_DB_PRESS), move(CS_DB_ROW)],
+    }],
+    'Carry': [{ when: ANY, steps: [move(DEAD_BUG)] }],
+  },
+};
+
+/** The gentle versions for an area: allowed even though their own movement is marked painful. */
+function gentleIdsFor(area: string): Set<number> {
+  const out = new Set<number>();
+  for (const ladders of Object.values(LADDERS[area] || {})) {
+    for (const ladder of ladders) {
+      for (const st of ladder.steps) {
+        if (!st.same || st.fallback) continue;
+        out.add(st.id);
+        if (st.untilVideo != null) out.add(st.untilVideo);
+      }
+    }
+  }
+  return out;
+}
+
+/** Tags that say what else an exercise does, not a second movement. */
+function isSecondaryPattern(p: string): boolean {
+  return p.startsWith('Core') || p === 'General Conditioning';
+}
+
+function hasMedia(e: ExerciseLike): boolean {
+  return !!(e.muxPlaybackId || e.imageUrl);
+}
+
 /** Programme kit levels with no machines and no free weights. */
 const NO_WEIGHTS = new Set(['bodyweight', 'no_equipment', 'bands_only']);
 
@@ -97,6 +296,9 @@ function hasKit(e: ExerciseLike, programmeEquipment: string | null | undefined):
   const kit = (e.equipment || []).map((k) => String(k).toLowerCase());
   const level = String(programmeEquipment || '').toLowerCase();
   if (kit.includes('machine') && level !== 'full_gym') return false;
+  if (kit.includes('landmine') && level !== 'full_gym') return false;
+  // A cable exercise with a band version (Pallof press) can be done anywhere.
+  if (kit.includes('cable') && !kit.some((k) => k.includes('band')) && level !== 'full_gym') return false;
   if (kit.includes('dumbbell') && NO_WEIGHTS.has(level)) return false;
   return true;
 }
@@ -105,11 +307,13 @@ export function isTrainInsteadMark(value: unknown): boolean {
   return value === TRAIN_INSTEAD_MARK;
 }
 
-/**
- * The swaps for one paused exercise, first choice first. Empty when the area
- * has no row for the movement, or every choice is ruled out.
- */
-export function trainInsteadOptions(opts: {
+export interface SwapStep {
+  exercise: ExerciseLike;
+  /** True for a gentler version of the painful movement, false for a different movement. */
+  sameMovement: boolean;
+}
+
+interface SwapQuery {
   area: string | null | undefined;
   /** The movement the exercise was stopped for (FlagMatch.matched.movementPattern). */
   pattern: string | null | undefined;
@@ -121,24 +325,68 @@ export function trainInsteadOptions(opts: {
   programmeEquipment: string | null | undefined;
   /** The exercise being paused: never offered as its own swap. */
   originalId: number;
-}): ExerciseLike[] {
+}
+
+/**
+ * The swaps for one paused exercise, first choice first. Empty when the area
+ * has no row for the movement, or every choice is ruled out.
+ */
+export function trainInsteadSteps(opts: SwapQuery): SwapStep[] {
   if (opts.source !== 'responses') return [];
   const area = String(opts.area || '').toLowerCase();
-  const ids = (LISTS[area] || {})[String(opts.pattern || '')] || [];
-  const alwaysOk = ALWAYS_OK_FOR_AREA[area] || [];
-  // The area's own "always fine" exercise is not swapped for something else.
-  if (alwaysOk.includes(opts.originalId)) return [];
-  const out: ExerciseLike[] = [];
-  for (const id of ids) {
-    if (id === opts.originalId) continue;
-    const e = opts.byId.get(id);
-    if (!e) continue;
-    if ((opts.pool.neverOffer || []).some((rx) => rx.test(e.name || ''))) continue;
-    if (!hasKit(e, opts.programmeEquipment)) continue;
-    if (!alwaysOk.includes(id) && evaluateFlag(e, opts.rules).tier === 'stop') continue;
-    out.push(e);
+  const pattern = String(opts.pattern || '');
+  const never = opts.pool.neverOffer || [];
+  const usable = (e: ExerciseLike | undefined): e is ExerciseLike =>
+    !!e && e.id !== opts.originalId && !never.some((rx) => rx.test(e.name || '')) && hasKit(e, opts.programmeEquipment);
+
+  // Batch 1: flat lists.
+  const ids = (LISTS[area] || {})[pattern];
+  if (ids) {
+    const alwaysOk = ALWAYS_OK_FOR_AREA[area] || [];
+    // The area's own "always fine" exercise is not swapped for something else.
+    if (alwaysOk.includes(opts.originalId)) return [];
+    const out: SwapStep[] = [];
+    for (const id of ids) {
+      const e = opts.byId.get(id);
+      if (!usable(e)) continue;
+      if (!alwaysOk.includes(id) && evaluateFlag(e, opts.rules).tier === 'stop') continue;
+      out.push({ exercise: e, sameMovement: false });
+    }
+    return out;
+  }
+
+  // Batch 2: ladders.
+  const original = opts.byId.get(opts.originalId);
+  if (!original) return [];
+  // Two movements in one exercise (a lunge with an overhead press): no ladder.
+  if (realPatterns(original).some((p) => p !== pattern && !isSecondaryPattern(p))) return [];
+  const name = original.name || '';
+  const ladder = ((LADDERS[area] || {})[pattern] || []).find((l) => l.when.test(name) && !(l.not && l.not.test(name)));
+  if (!ladder) return [];
+
+  let steps = ladder.steps;
+  const at = steps.findIndex((st) => !st.fallback && (st.id === original.id || st.untilVideo === original.id));
+  if (at >= 0) steps = steps.slice(at + 1).filter((st) => !st.fallback);       // already on the ladder: start after it
+  else if (ladder.gentleAlready?.(original)) steps = steps.filter((st) => !st.same);   // already a gentle version
+
+  const gentle = gentleIdsFor(area);
+  const out: SwapStep[] = [];
+  let sameSteps = 0;
+  for (const st of steps) {
+    if (st.fallback && sameSteps > 0) continue;
+    let e = opts.byId.get(st.id);
+    if (st.untilVideo != null && (!e || !hasMedia(e))) e = opts.byId.get(st.untilVideo);
+    if (!usable(e)) continue;
+    if (out.some((o) => o.exercise.id === e!.id)) continue;
+    if (!st.same && !gentle.has(e.id) && evaluateFlag(e, opts.rules).tier === 'stop') continue;
+    out.push({ exercise: e, sameMovement: !!st.same });
+    if (st.same) sameSteps++;
   }
   return out;
+}
+
+export function trainInsteadOptions(opts: SwapQuery): ExerciseLike[] {
+  return trainInsteadSteps(opts).map((st) => st.exercise);
 }
 
 // ── One of each per workout ──────────────────────────────────────────────────
@@ -185,6 +433,12 @@ function isCountedReps(reps: unknown): boolean {
   return !/(sec|min|cal|km|mile|metre|meter|\bm\b|:)/.test(r);
 }
 
+/** "40 m", "500m", "15 cal": a distance or calories. It means nothing on the swap (a 40 m Dead Bug). */
+function isDistanceOrCalories(reps: unknown): boolean {
+  const r = String(reps ?? '').trim().toLowerCase();
+  return /^\d/.test(r) && /(cal|km|mile|metre|meter|\d\s*m\b)/.test(r) && !/(sec|min|:)/.test(r);
+}
+
 function hasTime(set: any): boolean {
   const d = set?.duration;
   if (typeof d === 'number') return d > 0;
@@ -192,7 +446,13 @@ function hasTime(set: any): boolean {
 }
 
 function repsFor(substituteId: number): string {
-  return EACH_SIDE.has(substituteId) ? `${SWAP_REPS} each side` : SWAP_REPS;
+  const reps = REPS_BY_ID[substituteId] ?? SWAP_REPS;
+  return EACH_SIDE.has(substituteId) ? `${reps} each side` : reps;
+}
+
+/** "10-12", "12-15 each side": the reps a swap is given. */
+export function swapRepsText(substituteId: number): string {
+  return repsFor(substituteId);
 }
 
 /** A block of one exercise in a normal workout: the exercise stands alone. */
@@ -206,7 +466,9 @@ export function standsAlone(blockType: string | null | undefined, workoutType: s
  * The swap's own sets, from the sets of the exercise it replaces.
  *   standing alone:        3 sets of 10-12
  *   in a superset/circuit: same number of sets, counted reps become 10-12
- *   timed or measured work (40 sec, 15 cal, 40 m): left exactly as it is
+ *   a distance or calories (40 m, 15 cal): treated as counted reps
+ *   timed work (40 sec) and open-ended work (AMRAP): left exactly as it is
+ * ("10-12" is the usual number; a few swaps have their own, see REPS_BY_ID.)
  */
 export function swapSets(originalSets: unknown, substituteId: number, alone: boolean): any[] {
   const sets: any[] = Array.isArray(originalSets) ? originalSets : [];
@@ -214,7 +476,7 @@ export function swapSets(originalSets: unknown, substituteId: number, alone: boo
   if (sets.length === 0) {
     return Array.from({ length: SWAP_SETS }, () => ({ reps, duration: '' }));
   }
-  const counted = (s: any) => !hasTime(s) && isCountedReps(s?.reps);
+  const counted = (s: any) => !hasTime(s) && (isCountedReps(s?.reps) || isDistanceOrCalories(s?.reps));
   if (!sets.some(counted)) return sets;
   if (alone) {
     const model = sets.find(counted);

@@ -595,7 +595,7 @@ import { rulesFromOutcome, poolFromOutcome, hasAnyCriteria, evaluateFlag, rankSu
 import { addRecoveryBlocks, addRecoverySessionBlocks, removeAddedBlocks } from '../programmeAddedBlocks';
 import { workoutsWithPainChanges, PAIN_CHANGES_MESSAGE } from '../painChangeLock';
 import { MIN_MAIN_EXERCISES, isMainSection, recoverySessionsFor, recoveryDayWorkoutIds } from '../recoveryDay';
-import { trainInsteadOptions, assignSwaps, swapSummary, standsAlone, SWAP_REPS, TRAIN_INSTEAD_MARK, type SwapSlot } from '../trainInstead';
+import { trainInsteadOptions, trainInsteadSteps, assignSwaps, swapSummary, swapRepsText, standsAlone, TRAIN_INSTEAD_MARK, type SwapSlot } from '../trainInstead';
 import { assessmentContextFor, resolveChecksForUser, RED_FLAGS, MOVEMENT_RESPONSES, outcomeIdsForSameArea } from '../bodyMapChecks';
 import { buildReduction } from '../programmeReduction';
 import { trackCalibrationEvent, trackRecoveryModeActivation, generateCalibrationReport, getLevel as getBurnoutLevel, writePhysiologicalSnapshot } from '../burnoutCalibration';
@@ -9754,22 +9754,25 @@ Rules:
         // covers: that one is paused and the recovery version goes in.
         const mainInstances = g.instances.filter((i: any) => i.inMain);
         const listSwaps = (g.tier === 'stop' && original && mainInstances.length > 0 && !recoveryIds.has(g.exerciseId))
-          ? trainInsteadOptions({
+          ? trainInsteadSteps({
               area: ctx.bodyPart, pattern: g.pattern, source: ctx.tiers.source, rules, pool,
               byId: exerciseMap as any, programmeEquipment: program.equipment, originalId: g.exerciseId,
             })
           : [];
         const substitutes: any[] = g.tier === 'stop'
-          ? listSwaps.map((e: any) => {
+          ? listSwaps.map((step) => {
+              const e: any = step.exercise;
+              // A gentler version of the painful movement, or a different movement.
+              const lead = step.sameMovement ? 'Gentler version of the same movement.' : 'Train this instead.';
               // "3 x 10-12" when that is what every slot gets; otherwise just the reps.
               const summaries = Array.from(new Set(mainInstances.map((i: any) =>
                 swapSummary(i.sets, e.id, standsAlone(i.blockType, i.workoutType)))));
               const same = summaries.length === 1 ? summaries[0] : null;
               const reason = same
-                ? `Train this instead. ${same}.`
+                ? `${lead} ${same}.`
                 : summaries.every((x) => x === null)
-                  ? 'Train this instead. Same sets as the exercise it replaces.'
-                  : `Train this instead. ${SWAP_REPS} reps.`;
+                  ? `${lead} Same sets as the exercise it replaces.`
+                  : `${lead} ${swapRepsText(e.id)}.`;
               return {
                 id: e.id,
                 name: e.name,

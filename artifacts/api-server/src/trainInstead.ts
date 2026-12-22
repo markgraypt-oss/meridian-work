@@ -56,6 +56,15 @@
  *   - A step can name a version with no weight (`light`). It is used when
  *     the paused exercise had no weight or the programme has none.
  *   - A step can carry a line for the Suggested Changes card (`note`).
+ *
+ * BATCH 1 REWORK, HIP AND LOWER BACK (22 Dec 2026,
+ * claude/train-this-instead-batch1-rework-hip-lower-back-22dec.md). A painful
+ * squat steps down to a box squat. A painful lunge steps down to a split squat
+ * (not the reverse lunge: the trunk leans forward more in it). A painful
+ * deadlift or RDL steps down to the glute bridge, the bottom rung of the
+ * bible's hinge ladder. No loaded deadlift step for a sore back, no hip
+ * thrust and no leg press: the doc says why. After the step each ladder ends
+ * with what the flat list gave.
  */
 
 import { evaluateFlag, realPatterns, type ExerciseLike, type FlaggingRules, type SubstitutionPool } from "./programmeSubstitution";
@@ -269,9 +278,52 @@ const KNEE_LADDERS: Record<string, Ladder[]> = {
   ],
 };
 
+// ── Hip and lower back (batch 1 rework) ──────────────────────────────────────
+
+const FREE_SQUAT = /squat/i;
+const NOT_A_FREE_SQUAT = /jump|spanish|wall sit|sissy|hold|nordic/i;
+const BOX_SQUAT = /box.*squat/i;
+const PLAIN_SPLIT_SQUAT = /split squat/i;
+const NOT_A_PLAIN_SPLIT_SQUAT = /elevated|deficit|hold/i;
+const LUNGE_OR_STEP = /lunge|step[\s-]?up|split squat/i;
+const NOT_A_LUNGE = /jump|hold/i;
+const DEADLIFT_OR_RDL = /deadlift|\brdl\b|romanian|rack pull|good morning|swing/i;
+
+const BOX_SQUAT_STEP = same(GOBLET_BOX_SQUAT, { light: BW_BOX_SQUAT, note: COMFORT });
+const BRIDGE = { light: BW_GLUTE_BRIDGE };
+const SPLIT = { light: BW_SPLIT_SQUAT, note: COMFORT };
+
+/** A box squat, then the flat list. A box squat already: the flat list. Same shape for lunges and the split squat. */
+function stepThenList(squatList: Step[], lungeList: Step[], hinge: Step[]): Record<string, Ladder[]> {
+  return {
+    'Squat': [
+      { when: BOX_SQUAT, steps: squatList },
+      { when: FREE_SQUAT, not: NOT_A_FREE_SQUAT, steps: [BOX_SQUAT_STEP, ...squatList] },
+    ],
+    'Lunge': [
+      { when: PLAIN_SPLIT_SQUAT, not: NOT_A_PLAIN_SPLIT_SQUAT, steps: lungeList },
+      { when: LUNGE_OR_STEP, not: NOT_A_LUNGE, steps: [same(SPLIT_SQUAT, SPLIT), ...lungeList] },
+    ],
+    'Hip Hinge': [{ when: DEADLIFT_OR_RDL, steps: hinge }],
+  };
+}
+
+const LOWER_BACK_LADDERS = stepThenList(
+  [move(SPLIT_SQUAT, SPLIT), move(LEG_EXTENSION)],
+  [move(LEG_EXTENSION), move(GLUTE_BRIDGE, BRIDGE)],
+  [same(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL)],
+);
+const HIP_LADDERS = stepThenList(
+  [move(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL)],
+  [move(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL)],
+  [same(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL), move(LEG_EXTENSION)],
+);
+
 /** Body area -> the paused exercise's movement -> ladders (the first whose `when` fits is used). */
 const LADDERS: Record<string, Record<string, Ladder[]>> = {
   knee: KNEE_LADDERS,
+  lower_back: LOWER_BACK_LADDERS,
+  hip: HIP_LADDERS,
   shoulder: {
     'Vertical Push': [{
       when: OVERHEAD_PRESS, not: NOT_A_PRESS, gentleAlready: named(/landmine|half-kneeling/i),
@@ -441,8 +493,8 @@ export function trainInsteadSteps(opts: SwapQuery): SwapStep[] {
     const ids = (LISTS[area] || {})[pattern];
     if (!ids) return [];
     const alwaysOk = ALWAYS_OK_FOR_AREA[area] || [];
-    // The area's own "always fine" exercise is not swapped for something else.
-    if (alwaysOk.includes(opts.originalId)) return [];
+    // A member already on the list's first choice (the glute bridge for a sore
+    // lower back) who still marks the movement painful moves on to the next one.
     const out: SwapStep[] = [];
     for (const id of ids) {
       const e = opts.byId.get(id);

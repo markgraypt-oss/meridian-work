@@ -2,6 +2,7 @@ import passport from "passport";
 import session from "express-session";
 import type { Express, RequestHandler } from "express";
 import connectPg from "connect-pg-simple";
+import { Pool } from "pg";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { Resend } from "resend";
@@ -267,8 +268,32 @@ export async function sendTesterSignupNotification(input: { firstName: string; e
 export function getSession() {
   const sessionTtl = 7 * 24 * 60 * 60 * 1000; // 1 week
   const pgStore = connectPg(session);
+  // Handed a conString, connect-pg-simple builds its own pg Pool using pg's
+  // defaults: max 10 and connectionTimeoutMillis 0, i.e. wait for a connection
+  // forever. Every isAuthenticated() call does a store.get() before it can
+  // answer even a 401, so this pool gates every authenticated request in the
+  // app. On a cold-start fan-out (~45 home-screen requests in ~3s) the lookups
+  // queue behind 10 connections with no bound on the wait, and the ones at the
+  // back are killed by the edge proxy with 504 rather than ever returning --
+  // which is REACT-NATIVE-W, 7 Dec 2026. Supply our own pool so the wait is
+  // bounded, and mirror the keepalive hygiene db.ts already carries.
+  //
+  // max is deliberately left at pg's default of 10: db.ts also holds max 10 and
+  // the hosted Postgres connection ceiling is not known here, so raising it
+  // would be a guess. Revisit together with db.ts once that ceiling is known.
+  const sessionPool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 10_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
+  });
+  sessionPool.on("error", (err) => {
+    // Errors on idle clients would otherwise crash the process.
+    console.error("[session] idle pool client error:", err?.message || err);
+  });
   const sessionStore = new pgStore({
-    conString: process.env.DATABASE_URL,
+    pool: sessionPool,
     createTableIfMissing: false,
     ttl: sessionTtl,
     tableName: "sessions",
@@ -638,7 +663,17 @@ export const isAuthenticated: RequestHandler = async (req, res, next) => {
   const mobileSessionId = req.headers['x-session-id'] as string;
   if (mobileSessionId) {
     (req as any).sessionStore.get(mobileSessionId, (err: any, session: any) => {
-      if (err || !session) return res.status(401).json({ message: "Unauthorized" });
+      // err and !session are NOT the same thing, and conflating them is how a
+      // bounded pool wait turns into a false logout: a connection timeout under
+      // load would tell a user who IS signed in that they are not, and the app
+      // would send them to the sign-in screen. A store failure is ours, not
+      // theirs -- answer 503 so the client retries instead of logging out.
+      if (err) {
+        console.error("[session] store lookup failed:", err?.message || err);
+        res.setHeader("Retry-After", "2");
+        return res.status(503).json({ message: "Service temporarily unavailable" });
+      }
+      if (!session) return res.status(401).json({ message: "Unauthorized" });
       const sessionUser = session?.passport?.user;
       if (!sessionUser?.expires_at) return res.status(401).json({ message: "Unauthorized" });
       const now = Math.floor(Date.now() / 1000);

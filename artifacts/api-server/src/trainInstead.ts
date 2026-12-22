@@ -45,6 +45,17 @@
  *   - The member starts from the step after the one they are already on. An
  *     exercise that is already a gentle version (a cable row) skips the
  *     gentle steps.
+ *
+ * BATCH 1 REWORK, KNEE (22 Dec 2026). The same rule applied to the knee
+ * (claude/train-this-instead-batch1-rework-knee-22dec.md): a painful squat
+ * steps down to a box squat, then the leg press, and only then to the hip
+ * work the flat list gave. Lunges step down to a reverse lunge, then a split
+ * squat. Deadlifts step down to an RDL, then the glute bridge.
+ *   - An exercise no knee ladder is written for (a reverse Nordic, a hip
+ *     thrust, a lunge with an overhead press) keeps the flat list.
+ *   - A step can name a version with no weight (`light`). It is used when
+ *     the paused exercise had no weight or the programme has none.
+ *   - A step can carry a line for the Suggested Changes card (`note`).
  */
 
 import { evaluateFlag, realPatterns, type ExerciseLike, type FlaggingRules, type SubstitutionPool } from "./programmeSubstitution";
@@ -72,11 +83,23 @@ const NEUTRAL_CABLE_ROW = 1238;   // Seated Neutral Grip Cable Row
 const SIDE_LYING_ER = 700;        // Side-Lying Dumbbell External Rotation
 const DEAD_BUG = 300;             // Dead Bug
 const PALLOF = 465;               // Half-Kneeling Pallof Press
+// Knee rework (22 Dec 2026)
+const GOBLET_BOX_SQUAT = 343;     // Paused Dumbbell Goblet Box Squat
+const LEG_PRESS = 1374;           // Leg Press (no video on 10 Dec 2026; offered anyway, like the other leg machines)
+const REVERSE_LUNGE = 354;        // Dumbbell Reverse Lunge
+const DB_RDL = 351;               // Dumbbell RDL
+// The same steps with no weight
+const BW_BOX_SQUAT = 232;         // Bodyweight Box Squat
+const BW_REVERSE_LUNGE = 653;     // Reverse Lunge
+const BW_SPLIT_SQUAT = 910;       // Split Squat
+const BW_GLUTE_BRIDGE = 451;      // Glute Bridge
+const BANDED_RDL = 170;          // Banded RDL
 
 /** Done one side at a time, so the reps read "10-12 each side". */
 const EACH_SIDE = new Set<number>([
   HIP_ABDUCTION, SPLIT_SQUAT,
   LANDMINE_PRESS, NEUTRAL_DB_PRESS, PULLDOWN_45, SINGLE_CABLE_ROW, CS_SINGLE_CABLE_ROW, SIDE_LYING_ER, DEAD_BUG, PALLOF,
+  REVERSE_LUNGE, BW_REVERSE_LUNGE, BW_SPLIT_SQUAT,
 ]);
 
 /**
@@ -146,6 +169,10 @@ interface Step {
   untilVideo?: number;
   /** Only when no earlier `same` step made it (the programme has no cable or machine). */
   fallback?: boolean;
+  /** The version with no weight: used when the paused exercise had none, or the programme has none. */
+  light?: number;
+  /** A line for the Suggested Changes card, after the sets and reps. */
+  note?: string;
 }
 interface Ladder {
   /** The kind of exercise the ladder is for, matched on its name. */
@@ -157,7 +184,7 @@ interface Ladder {
 }
 
 const same = (id: number, extra: Partial<Step> = {}): Step => ({ id, same: true, ...extra });
-const move = (id: number): Step => ({ id });
+const move = (id: number, extra: Partial<Step> = {}): Step => ({ id, ...extra });
 
 const ANY = /./;
 const OVERHEAD_PRESS = /press/i;
@@ -192,8 +219,59 @@ const HINGE_NOTHING_IN_THE_HANDS: Ladder = {
   steps: [same(GLUTE_BRIDGE), move(LEG_CURL)],
 };
 
+// ── Knee (batch 1 rework) ────────────────────────────────────────────────────
+
+/** Depth is what loads the kneecap joint, and the video shows one box height. */
+const COMFORT = 'Only go as low as feels comfortable.';
+/** Where every knee ladder ends: the flat list's hip work. */
+const KNEE_HIP_WORK: Step[] = [move(GLUTE_BRIDGE, { light: BW_GLUTE_BRIDGE }), move(HIP_ABDUCTION)];
+
+const KNEE_LADDERS: Record<string, Ladder[]> = {
+  'Squat': [
+    // The leg press is the last squat step: nothing gentler to step down to.
+    { when: /leg press/i, steps: KNEE_HIP_WORK },
+    { when: /box.*squat|hack squat/i, steps: [same(LEG_PRESS, { note: COMFORT }), ...KNEE_HIP_WORK] },
+    {
+      when: /squat/i, not: /jump|spanish|wall sit|sissy|hold|nordic/i,
+      steps: [
+        same(GOBLET_BOX_SQUAT, { light: BW_BOX_SQUAT, note: COMFORT }),
+        same(LEG_PRESS, { note: COMFORT }),
+        ...KNEE_HIP_WORK,
+      ],
+    },
+  ],
+  'Lunge': [
+    // A plain split squat is the last lunge step.
+    { when: /split squat/i, not: /elevated|deficit|hold/i, steps: KNEE_HIP_WORK },
+    {
+      when: /reverse lunge/i, not: /deficit/i,
+      steps: [same(SPLIT_SQUAT, { light: BW_SPLIT_SQUAT, note: COMFORT }), ...KNEE_HIP_WORK],
+    },
+    {
+      when: /lunge|step[\s-]?up|split squat/i, not: /jump|hold/i,
+      steps: [
+        same(REVERSE_LUNGE, { light: BW_REVERSE_LUNGE, note: COMFORT }),
+        same(SPLIT_SQUAT, { light: BW_SPLIT_SQUAT, note: COMFORT }),
+        ...KNEE_HIP_WORK,
+      ],
+    },
+  ],
+  'Hip Hinge': [
+    // An RDL hardly bends the knee: the glute bridge is its step down.
+    {
+      when: /\brdl\b|romanian|good morning/i,
+      steps: [same(GLUTE_BRIDGE, { light: BW_GLUTE_BRIDGE }), move(HIP_ABDUCTION)],
+    },
+    {
+      when: /deadlift|rack pull|swing/i,
+      steps: [same(DB_RDL, { light: BANDED_RDL }), same(GLUTE_BRIDGE, { light: BW_GLUTE_BRIDGE }), move(HIP_ABDUCTION)],
+    },
+  ],
+};
+
 /** Body area -> the paused exercise's movement -> ladders (the first whose `when` fits is used). */
 const LADDERS: Record<string, Record<string, Ladder[]>> = {
+  knee: KNEE_LADDERS,
   shoulder: {
     'Vertical Push': [{
       when: OVERHEAD_PRESS, not: NOT_A_PRESS, gentleAlready: named(/landmine|half-kneeling/i),
@@ -274,6 +352,7 @@ function gentleIdsFor(area: string): Set<number> {
         if (!st.same || st.fallback) continue;
         out.add(st.id);
         if (st.untilVideo != null) out.add(st.untilVideo);
+        if (st.light != null) out.add(st.light);
       }
     }
   }
@@ -291,6 +370,13 @@ function hasMedia(e: ExerciseLike): boolean {
 
 /** Programme kit levels with no machines and no free weights. */
 const NO_WEIGHTS = new Set(['bodyweight', 'no_equipment', 'bands_only']);
+
+/** A weight in the kit list or in the name ("Trap Bar RDL" has an empty kit list). */
+const WEIGHT_KIT = ['barbell', 'dumbbell', 'kettlebell', 'machine', 'landmine', 'plate', 'cable', 'medicine ball'];
+const WEIGHT_NAME = /barbell|dumbbell|kettlebell|\bdb\b|\bkb\b|\bbb\b|trap bar|landmine|goblet|machine|zercher|leg press|hack squat/i;
+function hasNoWeight(e: ExerciseLike): boolean {
+  return !kitOf(e).some((k) => WEIGHT_KIT.includes(k)) && !WEIGHT_NAME.test(e.name || '');
+}
 
 function hasKit(e: ExerciseLike, programmeEquipment: string | null | undefined): boolean {
   const kit = (e.equipment || []).map((k) => String(k).toLowerCase());
@@ -311,6 +397,8 @@ export interface SwapStep {
   exercise: ExerciseLike;
   /** True for a gentler version of the painful movement, false for a different movement. */
   sameMovement: boolean;
+  /** A line for the Suggested Changes card, after the sets and reps. */
+  note?: string;
 }
 
 interface SwapQuery {
@@ -339,9 +427,19 @@ export function trainInsteadSteps(opts: SwapQuery): SwapStep[] {
   const usable = (e: ExerciseLike | undefined): e is ExerciseLike =>
     !!e && e.id !== opts.originalId && !never.some((rx) => rx.test(e.name || '')) && hasKit(e, opts.programmeEquipment);
 
-  // Batch 1: flat lists.
-  const ids = (LISTS[area] || {})[pattern];
-  if (ids) {
+  // A ladder, when one is written for this kind of exercise.
+  const original = opts.byId.get(opts.originalId);
+  const name = original?.name || '';
+  // Two movements in one exercise (a lunge with an overhead press): no ladder.
+  const twoMovements = !!original && realPatterns(original).some((p) => p !== pattern && !isSecondaryPattern(p));
+  const ladder = original && !twoMovements
+    ? ((LADDERS[area] || {})[pattern] || []).find((l) => l.when.test(name) && !(l.not && l.not.test(name)))
+    : undefined;
+
+  // Flat lists (batch 1), and any exercise in a ladder area with no ladder of its own.
+  if (!original || !ladder) {
+    const ids = (LISTS[area] || {})[pattern];
+    if (!ids) return [];
     const alwaysOk = ALWAYS_OK_FOR_AREA[area] || [];
     // The area's own "always fine" exercise is not swapped for something else.
     if (alwaysOk.includes(opts.originalId)) return [];
@@ -355,31 +453,26 @@ export function trainInsteadSteps(opts: SwapQuery): SwapStep[] {
     return out;
   }
 
-  // Batch 2: ladders.
-  const original = opts.byId.get(opts.originalId);
-  if (!original) return [];
-  // Two movements in one exercise (a lunge with an overhead press): no ladder.
-  if (realPatterns(original).some((p) => p !== pattern && !isSecondaryPattern(p))) return [];
-  const name = original.name || '';
-  const ladder = ((LADDERS[area] || {})[pattern] || []).find((l) => l.when.test(name) && !(l.not && l.not.test(name)));
-  if (!ladder) return [];
-
   let steps = ladder.steps;
-  const at = steps.findIndex((st) => !st.fallback && (st.id === original.id || st.untilVideo === original.id));
+  const at = steps.findIndex((st) => !st.fallback
+    && (st.id === original.id || st.untilVideo === original.id || st.light === original.id));
   if (at >= 0) steps = steps.slice(at + 1).filter((st) => !st.fallback);       // already on the ladder: start after it
   else if (ladder.gentleAlready?.(original)) steps = steps.filter((st) => !st.same);   // already a gentle version
 
   const gentle = gentleIdsFor(area);
+  const noWeight = hasNoWeight(original);
   const out: SwapStep[] = [];
   let sameSteps = 0;
   for (const st of steps) {
     if (st.fallback && sameSteps > 0) continue;
     let e = opts.byId.get(st.id);
     if (st.untilVideo != null && (!e || !hasMedia(e))) e = opts.byId.get(st.untilVideo);
+    // The version with no weight, for an exercise that had none or a programme that has none.
+    if (st.light != null && (noWeight || !e || !hasKit(e, opts.programmeEquipment))) e = opts.byId.get(st.light) ?? e;
     if (!usable(e)) continue;
     if (out.some((o) => o.exercise.id === e!.id)) continue;
     if (!st.same && !gentle.has(e.id) && evaluateFlag(e, opts.rules).tier === 'stop') continue;
-    out.push({ exercise: e, sameMovement: !!st.same });
+    out.push({ exercise: e, sameMovement: !!st.same, ...(st.note ? { note: st.note } : {}) });
     if (st.same) sameSteps++;
   }
   return out;

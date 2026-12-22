@@ -9768,11 +9768,13 @@ Rules:
               const summaries = Array.from(new Set(mainInstances.map((i: any) =>
                 swapSummary(i.sets, e.id, standsAlone(i.blockType, i.workoutType)))));
               const same = summaries.length === 1 ? summaries[0] : null;
-              const reason = same
+              const dose = same
                 ? `${lead} ${same}.`
                 : summaries.every((x) => x === null)
                   ? `${lead} Same sets as the exercise it replaces.`
                   : `${lead} ${swapRepsText(e.id)}.`;
+              // A step's own line ("Only go as low as feels comfortable.").
+              const reason = step.note ? `${dose} ${step.note}` : dose;
               return {
                 id: e.id,
                 name: e.name,

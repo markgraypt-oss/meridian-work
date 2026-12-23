@@ -142,7 +142,8 @@ const LISTS: Record<string, Record<string, number[]>> = {
   },
   hip: {
     'Squat': [GLUTE_BRIDGE, LEG_CURL],
-    'Hip Hinge': [LEG_CURL, LEG_EXTENSION],
+    // No leg extension for a hinge: it is quad work, not the back of the body (Mark, 23 Dec 2026).
+    'Hip Hinge': [LEG_CURL],
     'Lunge': [GLUTE_BRIDGE, LEG_CURL],
   },
   knee: {
@@ -157,10 +158,13 @@ const LISTS: Record<string, Record<string, number[]>> = {
     'Lunge': [GLUTE_BRIDGE, LEG_CURL],
     'Knee Extension': [LEG_CURL, GLUTE_BRIDGE],
   },
+  // No leg extension for a sore hamstring (Mark, 23 Dec 2026): it is quad work
+  // standing in for hamstring work, and sitting with the hip bent while the
+  // knee straightens takes the hamstring to its longest on every rep.
   hamstrings: {
-    'Hip Hinge': [LEG_EXTENSION, HIP_ABDUCTION],
-    'Knee Flexion': [LEG_EXTENSION, HIP_ABDUCTION],
-    'Lunge': [LEG_EXTENSION, HIP_ABDUCTION],
+    'Hip Hinge': [HIP_ABDUCTION],
+    'Knee Flexion': [HIP_ABDUCTION],
+    'Lunge': [HIP_ABDUCTION],
   },
   calf: {
     'Squat': [LEG_EXTENSION, HIP_ABDUCTION],
@@ -347,7 +351,7 @@ const LOWER_BACK_LADDERS = stepThenList(
 const HIP_LADDERS = stepThenList(
   [move(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL)],
   [move(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL)],
-  [same(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL), move(LEG_EXTENSION)],
+  [same(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL)],
 );
 
 // ── Quadriceps, hamstrings, calf, ankle and foot (batch 1 rework) ────────────
@@ -360,8 +364,8 @@ const QUADRICEPS_LADDERS: Record<string, Ladder[]> = {
 // No bodyweight version of the bridge here: Glute Bridge (451) is a hamstring
 // recovery exercise, so the warm-up already has it.
 const HAMSTRING_LADDERS: Record<string, Ladder[]> = {
-  'Hip Hinge': [{ when: DEADLIFT_OR_RDL, steps: [same(GLUTE_BRIDGE), move(LEG_EXTENSION), move(HIP_ABDUCTION)] }],
-  'Lunge': splitSquatThenList([move(LEG_EXTENSION), move(HIP_ABDUCTION)]),
+  'Hip Hinge': [{ when: DEADLIFT_OR_RDL, steps: [same(GLUTE_BRIDGE), move(HIP_ABDUCTION)] }],
+  'Lunge': splitSquatThenList([move(HIP_ABDUCTION)]),
 };
 
 const CALF_LADDERS: Record<string, Ladder[]> = {

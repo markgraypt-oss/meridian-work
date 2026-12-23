@@ -97,9 +97,11 @@ if (Number.isNaN(port) || port <= 0) {
           // Then step 3's changes to the questions already there (the lower
           // back's core question split in four, "Jumping and running" narrowed
           // to impact). After the seed, so a new database is seeded first.
-          import("./bodyMapChecks").then(async ({ seedShoulderMovementChecksOnce, applyStep3QuestionChangesOnce }) => {
+          import("./bodyMapChecks").then(async ({ seedShoulderMovementChecksOnce, applyStep3QuestionChangesOnce, applyCarryListsOnce }) => {
             await seedShoulderMovementChecksOnce();
             await applyStep3QuestionChangesOnce();
+            // The neck's and wrist's "Carrying" question: the full list of carries.
+            await applyCarryListsOnce();
           }).catch((e: any) => logger.error({ e }, "[startup-migration] movement checks seed or step 3 questions failed"));
           // Pain-Free Lower Back programmes: the McGill exercises move to his own
           // method (short holds, descending sets). Once per database.

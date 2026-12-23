@@ -82,7 +82,8 @@ const Q = {
   overhead_pull: { key: 'overhead_pull', label: 'Pulling down from overhead', patterns: ['Vertical Pull'], cueExerciseId: 453 },
   pull:          { key: 'pull', label: 'Pulling towards you', patterns: ['Horizontal Pull'], cueExerciseId: 707 },
   grip_pull:     { key: 'pull', label: 'Pulling and gripping', patterns: ['Horizontal Pull', 'Vertical Pull'], cueExerciseId: 707 },
-  carry:         { key: 'carry', label: 'Carrying', patterns: ['Carry'], cueExerciseId: 917 },
+  // Every carry and standing hold, not only the ones tagged "Carry" (Mark, 24 Dec 2026).
+  carry:         { key: 'carry', label: 'Carrying', patterns: ['Carry'], cueExerciseId: 917, includeIds: CARRY_IDS },
   hinge:         { key: 'hinge', label: 'Hinging and deadlifting', patterns: ['Hip Hinge'], cueExerciseId: 187 },
   squat:         { key: 'squat', label: 'Squatting', patterns: ['Squat'], cueExerciseId: 345 },
   lunge:         { key: 'lunge', label: 'Lunging and stepping', patterns: ['Lunge'], cueExerciseId: 28 },
@@ -194,6 +195,41 @@ export async function applyStep3QuestionChangesOnce(): Promise<void> {
     }
   } catch (e: any) {
     console.error('[startup-migration] step 3 questions failed:', e?.message || e);
+  }
+}
+
+const CARRY_FLAG = 'movement_checks_carry_lists_v1';
+let carryRan = false;
+
+/**
+ * One-time change to the questions already in the database (Mark, 24 Dec 2026):
+ * the neck's and the wrist and hand's "Carrying" question gets the full list of
+ * carries the lower back's has. Going by the "Carry" tag alone it missed 15
+ * carries and holds that are not tagged. Any other area with a "carry" question
+ * and no list gets it too. Marked done once it has run.
+ */
+export async function applyCarryListsOnce(): Promise<void> {
+  if (carryRan) return;
+  carryRan = true;
+  try {
+    await pool.query(`CREATE TABLE IF NOT EXISTS system_flags (key text PRIMARY KEY, created_at timestamp DEFAULT now())`);
+    const seen = await pool.query(`SELECT 1 FROM system_flags WHERE key = $1 LIMIT 1`, [CARRY_FLAG]);
+    if ((seen.rowCount ?? 0) > 0) return;
+    const areas = await pool.query(`SELECT id, name, movement_checks FROM body_map_areas WHERE movement_checks IS NOT NULL`);
+    const done: string[] = [];
+    for (const row of areas.rows) {
+      const before: any[] = Array.isArray(row.movement_checks) ? row.movement_checks : [];
+      const after = before.map((c) => (c && c.key === 'carry' && !Array.isArray(c.includeIds)
+        ? { ...c, includeIds: CARRY_IDS }
+        : c));
+      if (!after.some((c, i) => c !== before[i])) continue;
+      await pool.query(`UPDATE body_map_areas SET movement_checks = $1::jsonb WHERE id = $2`, [JSON.stringify(after), row.id]);
+      done.push(String(row.name));
+    }
+    console.log(`[startup-migration] carrying questions: full list of carries added in ${done.length} area(s)${done.length ? ` (${done.join(', ')})` : ''}`);
+    await pool.query(`INSERT INTO system_flags (key) VALUES ($1) ON CONFLICT (key) DO NOTHING`, [CARRY_FLAG]);
+  } catch (e: any) {
+    console.error('[startup-migration] carrying questions failed:', e?.message || e);
   }
 }
 

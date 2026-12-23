@@ -139,8 +139,8 @@ export const BRACING_IDS: number[] = [
 ];
 
 /**
- * "Carrying" for the lower back: every loaded carry and standing hold, whether
- * or not the library tags it "Carry".
+ * "Carrying" (lower back, neck, wrist and hand): every loaded carry and
+ * standing hold, whether or not the library tags it "Carry".
  */
 export const CARRY_IDS: number[] = [
   204, // Barbell Suitcase Hold

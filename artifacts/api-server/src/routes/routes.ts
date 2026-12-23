@@ -598,6 +598,10 @@ import { MIN_MAIN_EXERCISES, isMainSection, recoverySessionsFor, recoveryDayWork
 import { trainInsteadOptions, trainInsteadSteps, assignSwaps, swapSummary, swapRepsText, standsAlone, TRAIN_INSTEAD_MARK, type SwapSlot } from '../trainInstead';
 import { assessmentContextFor, resolveChecksForUser, RED_FLAGS, MOVEMENT_RESPONSES, outcomeIdsForSameArea } from '../bodyMapChecks';
 import { buildReduction } from '../programmeReduction';
+import {
+  priorChangesForArea, planReturns, returnSlotsFor, poolForReturn, isStoppedStage,
+  RETURN_BLOCKS_MARK, RETURN_LEAD, RETURN_LOAD_LINE, type ReturnEntry,
+} from '../stagedReturn';
 import { trackCalibrationEvent, trackRecoveryModeActivation, generateCalibrationReport, getLevel as getBurnoutLevel, writePhysiologicalSnapshot } from '../burnoutCalibration';
 import { companies, burnoutScores, insertCompanySchema, insertCompanyBenefitSchema, insertCompanyWellbeingContactSchema, checkIns, bodyMapLogs, departments, companyInvites, usageAlerts, insertAiPromptSchema, workdayBreakLogs, aiInsightReads, recoveryModePeriods, physiologicalSnapshots, cycleSettings, cycleLogs, testerPromptEvents, waitlistSignups } from "@workspace/db";
 
@@ -9507,7 +9511,12 @@ Rules:
       // the fallback. Severity is read from the same place.
       const ctx = await assessmentContextFor(userId, outcomeId, outcome);
       const rules = ctx.rules;
-      const pool = ctx.pool;
+      // Coming back in stages (../stagedReturn): the changes the member has
+      // now for this body area, read before anything is judged.
+      const priorBySlot = await priorChangesForArea(userId, targetEnrollment.id, await outcomeIdsForSameArea(outcomeId));
+      const pool = await poolForReturn(ctx, priorBySlot);
+      // A pain 1-3 outcome makes no new changes: only exercises coming back are handled.
+      const stagedOnly = (outcome as any).showProgrammeImpact === false;
       const severity = ctx.severity;
       const flaggingPatterns = rules.movementPatterns;
       const flaggingEquipment = rules.equipment;
@@ -9623,6 +9632,8 @@ Rules:
         /** How the slot is laid out, for the sets a "train this instead" swap gets. */
         blockType?: string | null;
         workoutType?: string | null;
+        /** Set on an exercise that is coming back in stages (../stagedReturn). */
+        staged?: { to: 'gentle' | 'blocks' | 'reduce'; exerciseId?: number; note?: string; held: 'rest' | 'swap' | 'reduce'; heldName: string | null } | null;
       }> = [];
 
       // Workouts that hold at least one stopped exercise: the recovery block is
@@ -9638,9 +9649,40 @@ Rules:
       // For the workout-by-workout screen: the main exercises nothing is wrong with.
       const unflaggedMainByWorkout = new Map<number, string[]>();
 
+      // ── Coming back in stages. A slot the member has a change in is judged
+      // on the programme's own exercise and moves one stage at a time.
+      let returnPlan = new Map<number, ReturnEntry>();
+      if (priorBySlot.size > 0) {
+        const me = await storage.getUser(userId);
+        const { slots: returnSlots, present } = returnSlotsFor(week1Workouts, blocksByWorkoutId, exerciseMap as any, priorBySlot, activeSubstitutionMap as any);
+        returnPlan = planReturns(returnSlots, {
+          area: ctx.bodyPart, severity, rules, pool, byId: exerciseMap as any, programmeEquipment: program.equipment,
+          now: new Date(), skipWait: (me as any)?.isAdmin === true, presentByWorkout: present,
+        });
+      }
+      // Exercises that change with no choice to make: back in full, or waiting at their stage.
+      const returning: Array<{ exerciseId: number; name: string; status: 'full' | 'waiting'; until?: string; heldName?: string | null }> = [];
+      // Per workout: slots still paused, and slots still at stage 1 or 2, that are not on the list of choices.
+      const heldPausedMainByWorkout = new Map<number, number>();
+      const heldStopByWorkout = new Map<number, number>();
+      const countKept = (workoutId: number, inMain: boolean, exerciseId: number, name: string, flagged: boolean) => {
+        if (!libraryIdsByWorkout.has(workoutId)) libraryIdsByWorkout.set(workoutId, new Set());
+        libraryIdsByWorkout.get(workoutId)!.add(exerciseId);
+        if (!inMain) return;
+        mainTotalByWorkout.set(workoutId, (mainTotalByWorkout.get(workoutId) || 0) + 1);
+        const kept = keptMainByWorkout.get(workoutId) || [];
+        kept.push(name);
+        keptMainByWorkout.set(workoutId, kept);
+        if (!flagged) {
+          const clean = unflaggedMainByWorkout.get(workoutId) || [];
+          clean.push(name);
+          unflaggedMainByWorkout.set(workoutId, clean);
+        }
+      };
+
       // Flagging now runs through evaluateFlag() in ../programmeSubstitution, so
       // the rule semantics live in exactly one place.
-      if (hasAnyCriteria(rules)) for (const workout of week1Workouts) {
+      if (hasAnyCriteria(rules) || returnPlan.size > 0) for (const workout of week1Workouts) {
         const blocks = blocksByWorkoutId.get(workout.id) || [];
         for (const block of blocks) {
           for (const blockExercise of (block.exercises || [])) {
@@ -9648,6 +9690,83 @@ Rules:
 
             const templateExercise = exerciseMap.get(blockExercise.exerciseLibraryId);
             if (!templateExercise) continue;
+
+            // Coming back in stages (../stagedReturn).
+            const staged = returnPlan.get(blockExercise.id);
+            if (!staged && stagedOnly) {
+              // Pain 1-3: nothing new is flagged. The slot counts as it is.
+              const here = activeSubstitutionMap.get(blockExercise.id);
+              const held: any = (here ? exerciseMap.get(here.substitutedExerciseId) : null) || templateExercise;
+              countKept(workout.id, isMainSection(block.section), held.id, held.name, false);
+              continue;
+            }
+            if (staged && staged.decision.kind !== 'existing') {
+              const d = staged.decision;
+              const prior = staged.slot.prior;
+              const slotInMain = isMainSection(block.section);
+              const stoppedStage = isStoppedStage({ action: prior.action, reductionTier: prior.mark });
+              if (d.kind === 'stay') {
+                if (prior.action === 'rest') {
+                  // Still paused: in the workout's count, not in the workout.
+                  if (slotInMain) {
+                    mainTotalByWorkout.set(workout.id, (mainTotalByWorkout.get(workout.id) || 0) + 1);
+                    stoppedMainByWorkout.set(workout.id, (stoppedMainByWorkout.get(workout.id) || 0) + 1);
+                    heldPausedMainByWorkout.set(workout.id, (heldPausedMainByWorkout.get(workout.id) || 0) + 1);
+                  }
+                } else {
+                  const held: any = staged.standIn || templateExercise;
+                  countKept(workout.id, slotInMain, held.id, held.name, false);
+                }
+                if (stoppedStage) {
+                  stopWorkoutIds.add(workout.id);
+                  heldStopByWorkout.set(workout.id, (heldStopByWorkout.get(workout.id) || 0) + 1);
+                }
+                if (d.until && !returning.some((x) => x.exerciseId === templateExercise.id && x.status === 'waiting')) {
+                  returning.push({
+                    exerciseId: templateExercise.id, name: templateExercise.name, status: 'waiting', until: d.until.toISOString(),
+                    heldName: staged.standIn?.name || (prior.action === 'rest' ? null : templateExercise.name),
+                  });
+                }
+                continue;
+              }
+              if (d.kind === 'full') {
+                countKept(workout.id, slotInMain, templateExercise.id, templateExercise.name, false);
+                if (!returning.some((x) => x.exerciseId === templateExercise.id && x.status === 'full')) {
+                  returning.push({ exerciseId: templateExercise.id, name: templateExercise.name, status: 'full' });
+                }
+                continue;
+              }
+              // Up one stage: a choice for the member, under the programme's own exercise.
+              countKept(workout.id, slotInMain, templateExercise.id, templateExercise.name, true);
+              // A gentler version is still stage 2: the recovery exercises stay in the warm-up.
+              if (stoppedStage && d.kind === 'up' && d.to === 'gentle') stopWorkoutIds.add(workout.id);
+              flaggedExercises.push({
+                exerciseInstanceId: blockExercise.id,
+                exerciseId: templateExercise.id,
+                exerciseName: templateExercise.name,
+                exerciseImageUrl: templateExercise.imageUrl || (templateExercise.muxPlaybackId ? `https://image.mux.com/${templateExercise.muxPlaybackId}/thumbnail.png?width=200` : null),
+                workoutName: workout.name || `Week ${workout.weekNumber} Day ${workout.dayNumber}`,
+                workoutId: workout.id,
+                inMain: slotInMain,
+                weekNumber: workout.weekNumber,
+                dayNumber: workout.dayNumber,
+                reason: RETURN_LEAD,
+                reasonType: 'movement_pattern',
+                tier: 'easier',
+                pattern: evaluateFlag(templateExercise as any, rules).matched?.movementPattern ?? null,
+                sets: blockExercise.sets,
+                blockType: block.blockType ?? null,
+                workoutType: workout.workoutType ?? null,
+                staged: d.kind === 'up' ? {
+                  to: d.to,
+                  ...(d.to !== 'reduce' ? { exerciseId: d.exercise.id } : {}),
+                  ...(d.to === 'gentle' && d.note ? { note: d.note } : {}),
+                  held: prior.action,
+                  heldName: staged.standIn?.name || null,
+                } : null,
+              });
+              continue;
+            }
 
             // Evaluate the exercise the user actually has: if this slot already
             // carries an accepted substitution, judge that, not the original.
@@ -9729,6 +9848,7 @@ Rules:
             reasonType: f.reasonType,
             tier: f.tier,
             pattern: f.pattern ?? null,
+            staged: f.staged ? { to: f.staged.to, exerciseId: f.staged.exerciseId, note: f.staged.note, held: f.staged.held, heldName: f.staged.heldName } : null,
             instances: [] as any[],
             substitutes: [] as any[],
           };
@@ -9749,7 +9869,63 @@ Rules:
       // Rank replacements per exercise, not one global list for the whole
       // outcome. A pulldown and a shoulder press should never be offered the
       // same alternatives.
+      // An exercise coming back in stages: one thing to do, already decided (../stagedReturn).
+      const stagedGroupFor = (g: any) => {
+        const st = g.staged as { to: 'gentle' | 'blocks' | 'reduce'; exerciseId?: number; note?: string };
+        let substitutes: any[] = [];
+        let reduction: any = null;
+        if (st.to === 'reduce') {
+          const perInstance = g.instances.map((i: any) => ({
+            exerciseInstanceId: i.exerciseInstanceId,
+            reduction: buildReduction(i.sets, severity),
+          }));
+          const reducible = perInstance.filter((r: any) => r.reduction);
+          const summaries = Array.from(new Set(reducible.map((r: any) => r.reduction.summary)));
+          reduction = reducible.length === 0 ? null : {
+            tier: reducible[0].reduction.tier,
+            summary: summaries.length === 1 ? summaries[0] : `Fewer sets and reps across ${reducible.length} sessions`,
+            detail: `${RETURN_LEAD} Back with fewer sets and reps for now. ${RETURN_LOAD_LINE}`,
+            appliesTo: reducible.length,
+            instances: perInstance,
+          };
+        } else {
+          const e: any = st.exerciseId != null ? exerciseMap.get(st.exerciseId) : null;
+          if (e) {
+            let reason = `${RETURN_LEAD} From blocks first. ${RETURN_LOAD_LINE}`;
+            if (st.to === 'gentle') {
+              const summaries = Array.from(new Set(g.instances.map((i: any) =>
+                swapSummary(i.sets, e.id, standsAlone(i.blockType, i.workoutType)))));
+              const same = summaries.length === 1 ? summaries[0] : null;
+              const dose = same
+                ? `${same}.`
+                : summaries.every((x) => x === null) ? 'Same sets as the exercise it replaces.' : `${swapRepsText(e.id)}.`;
+              reason = `${RETURN_LEAD} Gentler version of the same movement first. ${dose}${st.note ? ` ${st.note}` : ''}`;
+            }
+            substitutes = [{
+              id: e.id,
+              name: e.name,
+              imageUrl: e.imageUrl || (e.muxPlaybackId ? `https://image.mux.com/${e.muxPlaybackId}/thumbnail.png?width=200` : null),
+              movementPatterns: e.movement || [],
+              equipment: e.equipment || [],
+              source: 'curated' as const,
+              reason,
+              score: 0,
+              trainInstead: st.to === 'gentle',
+            }];
+          }
+        }
+        return {
+          ...g,
+          instanceCount: g.instances.length,
+          workoutNames: Array.from(new Set(g.instances.map((i: any) => i.workoutName))),
+          substitutes,
+          reduction,
+          recommended: (st.to === 'reduce' ? 'reduce' : 'swap') as 'swap' | 'reduce' | 'rest',
+        };
+      };
+
       const flaggedGroups = Array.from(groupMap.values()).map((g: any) => {
+        if (g.staged) return stagedGroupFor(g);
         const original = exerciseMap.get(g.exerciseId);
         // A stopped exercise: its "train this instead" swaps (../trainInstead).
         // Main work only, and never an exercise the area's own recovery work
@@ -9841,7 +10017,7 @@ Rules:
         const { judgeSwaps } = await import('../coach/swapJudge');
         const verdicts = await judgeSwaps(
           // "Train this instead" swaps are a fixed, approved list: not re-ordered.
-          flaggedGroups.filter((g: any) => g.tier !== 'stop').map((g: any) => {
+          flaggedGroups.filter((g: any) => g.tier !== 'stop' && !g.staged).map((g: any) => {
             const o: any = exerciseMap.get(g.exerciseId) || null;
             return {
               exerciseId: g.exerciseId,
@@ -9888,7 +10064,7 @@ Rules:
       // a swap that has been described once anywhere in the app is free after.
       try {
         const { getSwapLines, swapLineKey } = await import('../coach/swapVoice');
-        const pairs = flaggedGroups.filter((g: any) => g.tier !== 'stop').flatMap((g: any) =>
+        const pairs = flaggedGroups.filter((g: any) => g.tier !== 'stop' && !g.staged).flatMap((g: any) =>
           (g.substitutes || []).map((sub: any) => ({
             outcomeId,
             originalExerciseId: g.exerciseId,
@@ -9901,7 +10077,7 @@ Rules:
           })));
         const voiced = await getSwapLines(pairs);
         for (const g of flaggedGroups) {
-          if (g.tier === 'stop') continue;
+          if (g.tier === 'stop' || g.staged) continue;
           for (const sub of (g.substitutes || [])) {
             const line = voiced.get(swapLineKey({
               outcomeId,
@@ -9946,6 +10122,13 @@ Rules:
       ctx.tiers.stop.forEach((p) => addExplain(p, 'stop'));
       ctx.tiers.easier.forEach((p) => addExplain(p, 'easier'));
       for (const r of patternExplain) r.examples = r.examples.slice(0, 3);
+      // Pain 1-3 makes no new changes, so only the movements that have an
+      // exercise on the screen are listed.
+      if (stagedOnly) {
+        for (let i = patternExplain.length - 1; i >= 0; i--) {
+          if (patternExplain[i].examples.length === 0) patternExplain.splice(i, 1);
+        }
+      }
 
       // The coach's recovery exercises for the area, offered ONCE per workout as
       // a short block at the end of the warm-up. They are no longer offered as
@@ -10026,7 +10209,11 @@ Rules:
       const flaggedByWorkout = new Map<number, any[]>();
       for (const f of flaggedExercises) {
         const list = flaggedByWorkout.get(f.workoutId) || [];
-        list.push({ exerciseInstanceId: f.exerciseInstanceId, exerciseId: f.exerciseId, inMain: f.inMain === true, tier: f.tier });
+        list.push({
+          exerciseInstanceId: f.exerciseInstanceId, exerciseId: f.exerciseId, inMain: f.inMain === true, tier: f.tier,
+          // Coming back in stages: what it goes to, and what the member has now.
+          ...(f.staged ? { staged: f.staged.to, held: f.staged.held, heldName: f.staged.heldName } : {}),
+        });
         flaggedByWorkout.set(f.workoutId, list);
       }
       const planDrills = stopWorkoutIds.size > 0 ? recoveryDrillsFor(pool, allExercises as any[]) : [];
@@ -10042,6 +10229,9 @@ Rules:
           mainTotal: mainTotalByWorkout.get(w.id) || 0,
           unflaggedMain: unflaggedMainByWorkout.get(w.id) || [],
           hasStop: stopWorkoutIds.has(w.id),
+          // Slots that stay as they are with no choice shown: still paused, or still at stage 1 or 2.
+          heldPausedMain: heldPausedMainByWorkout.get(w.id) || 0,
+          heldStop: heldStopByWorkout.get(w.id) || 0,
           flagged: flaggedByWorkout.get(w.id) || [],
           // Every exercise in the workout that is not on the stop list. The app
           // uses it to give each swap to a workout once (trainInstead.assignSwaps).
@@ -10070,6 +10260,10 @@ Rules:
         workoutPlan,
         // One row per exercise with its own ranked substitutes. What the app uses now.
         flaggedGroups,
+        // Coming back in stages: true when the member has changes for this area,
+        // and the exercises that change with no choice to make.
+        stagedReturn: priorBySlot.size > 0,
+        returning,
         // Curated pool only. Older builds read this; newer ones read group.substitutes.
         substituteOptions,
         coachingNote: pool.coachingNote ?? null,
@@ -10137,6 +10331,9 @@ Rules:
       // alone left the earlier record running beside the new one: its pauses and
       // its recovery block stayed in the workouts.
       const sameAreaOutcomeIds = await outcomeIdsForSameArea(outcomeId);
+      // Coming back in stages (../stagedReturn): what the member has now, read
+      // BEFORE it is archived. Nothing goes back to full by being left out.
+      const priorBySlot = await priorChangesForArea(userId, targetEnrollment.id, sameAreaOutcomeIds);
       const existingRecords = await db.select({ id: programmeModificationRecords.id })
         .from(programmeModificationRecords)
         .where(and(
@@ -10202,7 +10399,7 @@ Rules:
       // answers, with the outcome's lists as the fallback.
       const ctx = await assessmentContextFor(userId, outcomeId, outcome);
       const rules = ctx.rules;
-      const pool = ctx.pool;
+      const pool = await poolForReturn(ctx, priorBySlot);
       const severity = ctx.severity;
       const substituteExerciseIds: number[] = pool.substituteExerciseIds;
 
@@ -10336,12 +10533,51 @@ Rules:
         }
       }
 
+      // ── Coming back in stages (../stagedReturn). The same plan /preview
+      // showed, worked out again here. A slot it decides is taken off the
+      // normal path: its row is written further down, from the plan.
+      const stagedOnly = (outcome as any).showProgrammeImpact === false;
+      let returnPlan = new Map<number, ReturnEntry>();
+      if (priorBySlot.size > 0) {
+        const me = await storage.getUser(userId);
+        const { slots: returnSlots, present } = returnSlotsFor(week1Workouts, blocksByWorkoutId, exerciseMap as any, priorBySlot, activeSubstitutionMap as any);
+        returnPlan = planReturns(returnSlots, {
+          area: ctx.bodyPart, severity, rules, pool, byId: exerciseMap as any, programmeEquipment: program.equipment,
+          now: new Date(), skipWait: (me as any)?.isAdmin === true, presentByWorkout: present,
+        });
+      }
+      const stagedHandled = new Set<number>();
+      for (const [slotId, entry] of returnPlan) {
+        if (entry.decision.kind === 'existing') continue;
+        stagedHandled.add(slotId);
+        const sl = slotMap.get(slotId);
+        if (!sl) continue;
+        sl.isFlagged = false;
+        sl.tier = null;
+        // What the workout holds in this slot while it stays as it is.
+        if (entry.decision.kind === 'stay' && entry.standIn) sl.currentExerciseId = entry.standIn.id;
+      }
+      // Pain 1-3: nothing new is flagged.
+      if (stagedOnly) {
+        for (const [slotId, sl] of slotMap) {
+          if (returnPlan.has(slotId)) continue;
+          sl.isFlagged = false;
+          sl.tier = null;
+        }
+      }
+
       // Selections are the authoritative list. The server only writes mappings for
       // entries the client explicitly included with a chosen substitute. No
       // independent re-iteration over flagged slots, no default fallback substitute.
       // Each selection still goes through ownership + flag-eligibility + curated-pool
       // validation. Anything that fails validation increments substitutionsFailed.
-      const selectionList: any[] = Array.isArray(selections) ? selections : [];
+      const allSelections: any[] = Array.isArray(selections) ? selections : [];
+      const stagedSelection = new Map<number, any>();
+      for (const sel of allSelections) {
+        const id = Number(sel?.exerciseInstanceId);
+        if (stagedHandled.has(id) && !stagedSelection.has(id)) stagedSelection.set(id, sel);
+      }
+      const selectionList: any[] = allSelections.filter((sel) => !stagedHandled.has(Number(sel?.exerciseInstanceId)));
       console.log(`/accept: ${selectionList.length} selection(s) received from client`);
 
       // Dedupe by exerciseInstanceId, keeping the first valid entry per slot. Any
@@ -10359,7 +10595,7 @@ Rules:
       // exercises in one workout get the first and the second choice, a third
       // is paused. Same rules as /preview, recomputed here from the member's
       // own assessment; the client's word is not taken for any of it.
-      const anyStopSlot = Array.from(slotMap.values()).some((sl) => sl.isFlagged && sl.tier === 'stop');
+      const anyStopSlot = priorBySlot.size > 0 || Array.from(slotMap.values()).some((sl) => sl.isFlagged && sl.tier === 'stop');
       const allRecoverySessions = anyStopSlot
         ? await recoverySessionsFor({ areaName: ctx.bodyPart, rules, pool, allExercises: allExercises as any[] })
         : [];
@@ -10608,6 +10844,74 @@ Rules:
         substitutionsApplied++;
       }
 
+      // ── Coming back in stages: the row for every slot the member had a
+      // change in. Up one stage when they chose it, otherwise carried over as
+      // it was (with the date it started, so the wait is not reset). The only
+      // way back to full is the plan saying so.
+      const stagedStopWorkoutIds = new Set<number>();
+      // For the message the member sees: rows carried over as they were, and
+      // exercises back in full (which have no row at all).
+      let stagedCarried = 0;
+      let stagedBackInFull = 0;
+      for (const [slotId, entry] of returnPlan) {
+        const { slot, decision: d } = entry;
+        const prior = slot.prior;
+        const sel = stagedSelection.get(slotId);
+        const act = sel?.action;
+        const base = {
+          modificationRecordId: recordId,
+          mainProgrammeEnrollmentId: targetEnrollment.id,
+          workoutId: slot.workoutId,
+          exerciseInstanceId: slotId,
+          originalExerciseId: slot.original.id,
+          matchedOutcomeId: outcomeId,
+          flaggingReason: prior.flaggingReason,
+        };
+        const carry = () => ({
+          ...base,
+          substitutedExerciseId: prior.action === 'swap' ? prior.substitutedExerciseId : null,
+          action: prior.action,
+          reducedSets: prior.reducedSets,
+          originalSets: prior.originalSets,
+          reductionTier: prior.mark,
+          ...(prior.createdAt ? { createdAt: prior.createdAt } : {}),
+        });
+        let row: any = null;
+        let carried = false;
+        if (d.kind === 'existing') {
+          // Left to the normal path. If that wrote nothing, it stays as it was.
+          if (!pendingRows.some((r) => r.exerciseInstanceId === slotId)) { row = carry(); carried = true; }
+        } else if (d.kind === 'stay') {
+          row = carry(); carried = true;
+        } else if (d.kind === 'full') {
+          if (act === 'stay') { row = carry(); carried = true; } else stagedBackInFull++;
+        } else if (act === 'rest' || act === 'remove') {
+          row = { ...base, substitutedExerciseId: null, action: 'rest' };
+        } else if (d.to === 'reduce') {
+          row = act === 'reduce'
+            ? { ...base, substitutedExerciseId: null, action: 'reduce', reducedSets: d.reduction.sets, originalSets: d.reduction.originalSets, reductionTier: d.reduction.tier }
+            : null;
+          if (!row) { row = carry(); carried = true; }
+        } else {
+          const chosen = Number(sel?.chosenSubstituteExerciseId);
+          row = sel && act !== 'reduce' && act !== 'stay' && chosen === d.exercise.id
+            ? {
+                ...base,
+                substitutedExerciseId: d.exercise.id,
+                action: 'swap',
+                reductionTier: d.to === 'gentle' ? TRAIN_INSTEAD_MARK : RETURN_BLOCKS_MARK,
+                ...(d.to === 'gentle' ? { originalSets: slot.sets } : {}),
+              }
+            : null;
+          if (!row) { row = carry(); carried = true; }
+        }
+        if (!row) continue;
+        pendingRows.push(row);
+        substitutionsApplied++;
+        if (carried) stagedCarried++;
+        if (isStoppedStage(row)) stagedStopWorkoutIds.add(slot.workoutId);
+      }
+
       if (pendingRows.length > 0) {
         await db.insert(exerciseSubstitutionMappings).values(pendingRows);
       }
@@ -10628,6 +10932,8 @@ Rules:
             .filter(([slotId, slot]) => slot.isFlagged && slot.tier === 'stop' && changedSlotIds.has(slotId))
             .map(([, slot]) => slot.workoutId),
         ));
+        // And workouts that still hold an exercise at stage 1 or 2 (../stagedReturn).
+        for (const id of stagedStopWorkoutIds) if (!stopWorkoutIds.includes(id)) stopWorkoutIds.push(id);
 
         // Recovery days: workouts left with fewer than MIN_MAIN_EXERCISES main
         // exercises once the member's pauses are counted. They get the area's
@@ -10680,7 +10986,9 @@ Rules:
 
       res.json({
         success: true,
-        substitutionsApplied,
+        // What changed for the member: not the rows carried over as they were,
+        // and counting the exercises that are back in full.
+        substitutionsApplied: substitutionsApplied - stagedCarried + stagedBackInFull,
         substitutionsFailed,
         recoveryWorkouts,
         recoveryDays: recoveryDayCount,
@@ -10750,11 +11058,16 @@ Rules:
         return res.json({ hasRestorable: false, substitutions: [] });
       }
 
+      // Coming back in stages (../stagedReturn, 23 Dec 2026). Putting every
+      // original back in one go is gone: the member's exercises come back one
+      // stage at a time through the Suggested Changes screen, at any pain
+      // score. `staged` tells the app there is something to bring back. An
+      // older app build sees "nothing to restore" and keeps the changes as
+      // they are, which is the safe side.
       res.json({
-        hasRestorable: true,
-        modificationRecordId: restorable.modificationRecordId,
-        matchedOutcomeId: restorable.matchedOutcomeId,
-        substitutions: restorable.substitutions,
+        hasRestorable: false,
+        substitutions: [],
+        staged: { count: (restorable.substitutions || []).length },
       });
     } catch (error) {
       console.error("Error fetching restorable substitutions:", error);

@@ -85,7 +85,7 @@
  * exercises in the warm-up, so swapping to it would add nothing.
  */
 
-import { evaluateFlag, realPatterns, PLANK_WORK, type ExerciseLike, type FlaggingRules, type SubstitutionPool } from "./programmeSubstitution";
+import { evaluateFlag, realPatterns, patternsUnder, PLANK_WORK, type ExerciseLike, type FlaggingRules, type SubstitutionPool } from "./programmeSubstitution";
 
 /** Written to exercise_substitution_mappings.reduction_tier on a swap row made from these lists. */
 export const TRAIN_INSTEAD_MARK = 'train_instead';
@@ -627,6 +627,71 @@ export function trainInsteadSteps(opts: SwapQuery): SwapStep[] {
 
 export function trainInsteadOptions(opts: SwapQuery): ExerciseLike[] {
   return trainInsteadSteps(opts).map((st) => st.exercise);
+}
+
+// ── Coming back in stages (stagedReturn.ts) ──────────────────────────────────
+
+/** The ladders written for this exercise in this area, whatever movement it was stopped for. */
+function laddersFor(area: string, original: ExerciseLike, rules?: FlaggingRules): Ladder[] {
+  const name = original.name || '';
+  const mine = patternsUnder(original, rules?.patternEdits);
+  const out: Ladder[] = [];
+  for (const [pattern, ladders] of Object.entries(LADDERS[area] || {})) {
+    if (rules && !mine.includes(pattern)) continue;
+    // Two movements in one exercise: no ladder (as in trainInsteadSteps).
+    if (realPatterns(original).some((p) => p !== pattern && !isSecondaryPattern(p))) continue;
+    const ladder = ladders.find((l) => l.when.test(name) && !(l.not && l.not.test(name)));
+    if (ladder) out.push(ladder);
+  }
+  return out;
+}
+
+/**
+ * True when `candidateId` is a gentler version of the same movement for this
+ * exercise: a `same` step on a ladder written for it. A member on one is at
+ * stage 2 of the way back; on anything else from the lists, stage 1.
+ */
+export function isGentleVersionOf(areaName: string | null | undefined, original: ExerciseLike, candidateId: number, rules?: FlaggingRules): boolean {
+  const area = String(areaName || '').toLowerCase();
+  return laddersFor(area, original, rules).some((ladder) => ladder.steps.some((st) =>
+    st.same && (st.id === candidateId || st.untilVideo === candidateId || st.light === candidateId)));
+}
+
+/**
+ * The gentler version of the same movement an exercise comes back as (stage 2):
+ * the first `same` step on its ladder that this programme can use. Null when
+ * the exercise has no ladder, is already a gentle version, or has none usable.
+ */
+export function gentleVersionFor(opts: {
+  area: string | null | undefined;
+  original: ExerciseLike;
+  rules: FlaggingRules;
+  pool: SubstitutionPool;
+  byId: Map<number, ExerciseLike>;
+  programmeEquipment: string | null | undefined;
+}): SwapStep | null {
+  const area = String(opts.area || '').toLowerCase();
+  const original = opts.original;
+  const never = opts.pool.neverOffer || [];
+  const noWeight = hasNoWeight(original);
+  for (const ladder of laddersFor(area, original, opts.rules)) {
+    if (ladder.gentleAlready?.(original)) continue;
+    if (ladder.steps.some((st) => st.id === original.id || st.untilVideo === original.id || st.light === original.id)) continue;
+    for (const st of ladder.steps) {
+      if (!st.same) continue;
+      let e = opts.byId.get(st.id);
+      if (st.untilVideo != null && (!e || !hasMedia(e))) e = opts.byId.get(st.untilVideo);
+      if (st.light != null && (noWeight || !e || !hasKit(e, opts.programmeEquipment))) e = opts.byId.get(st.light) ?? e;
+      if (!e || e.id === original.id) continue;
+      if (never.some((rx) => rx.test(e!.name || ''))) continue;
+      if (!hasKit(e, opts.programmeEquipment)) continue;
+      // Filed under a different question from the one it steps down from (a
+      // Dead Bug for a plank): not when that question is marked painful.
+      if (st.unlessPainful && evaluateFlag(e, opts.rules).tier === 'stop') continue;
+      return { exercise: e, sameMovement: true, ...(st.note ? { note: st.note } : {}) };
+    }
+  }
+  return null;
 }
 
 // ── One of each per workout ──────────────────────────────────────────────────

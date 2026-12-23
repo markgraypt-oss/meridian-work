@@ -52,6 +52,18 @@ export interface FlaggingRules {
   equipment: string[];
   levels: string[];
   mechanics: string[];
+  /**
+   * Per-exercise changes to the patterns, from the questions that name their
+   * exercises one by one (MovementCheck.includeIds / excludeIds). See
+   * patternsUnder.
+   */
+  patternEdits?: PatternEdits;
+}
+
+/** Keyed by exercise id: patterns the questions add to an exercise, and patterns they take off it. */
+export interface PatternEdits {
+  add: Record<string, string[]>;
+  remove: Record<string, string[]>;
 }
 
 /** What the coach configured on the outcome. */
@@ -69,6 +81,13 @@ export interface SubstitutionPool {
    * assessment (see neverOfferFor), not stored on the outcome.
    */
   neverOffer?: RegExp[];
+  /**
+   * Recovery exercises left out of THIS member's warm-up: they marked painful a
+   * question that names the exercise (a Side Plank when planks are painful, a
+   * Bird Dog when dead bugs and bird dogs are). Set from the assessment (see
+   * leaveOutIdsFor), not stored on the outcome.
+   */
+  leaveOutIds?: number[];
 }
 
 /**
@@ -162,6 +181,22 @@ const NON_TRAINING_PATTERNS = new Set(['Mobility', 'Static Stretches', 'Dynamic 
 
 export function realPatterns(e: ExerciseLike): string[] {
   return (e.movement || []).filter((m) => m && !LATERALITY_TAGS.has(m));
+}
+
+/**
+ * The exercise's patterns as the member's questions see them. A question can
+ * name exercises its tags miss (a plank has no tag that says "plank") and
+ * leave out exercises its tags catch (a bike is "Cardio" but nothing lands).
+ */
+export function patternsUnder(e: ExerciseLike, edits?: PatternEdits | null): string[] {
+  const real = realPatterns(e);
+  if (!edits) return real;
+  const remove = edits.remove[String(e.id)];
+  const add = edits.add[String(e.id)];
+  if (!remove && !add) return real;
+  const out = remove ? real.filter((p) => !remove.includes(p)) : [...real];
+  for (const p of add || []) if (!out.includes(p)) out.push(p);
+  return out;
 }
 
 function isNonTraining(e: ExerciseLike): boolean {
@@ -282,7 +317,7 @@ export function evaluateFlag(exercise: ExerciseLike, rules: FlaggingRules): Flag
     || rules.equipment.length > 0 || rules.mechanics.length > 0 || rules.levels.length > 0;
 
   if (stopConfigured) {
-    const movementPattern = firstOverlap(realPatterns(exercise), rules.movementPatterns);
+    const movementPattern = firstOverlap(patternsUnder(exercise, rules.patternEdits), rules.movementPatterns);
     const muscle = movementPattern === null ? null : firstOverlap(exercise.mainMuscle, rules.muscles);
     const equipment = muscle === null ? null : firstOverlap(exercise.equipment, rules.equipment);
     const mechanics = equipment === null ? null : firstOverlap(exercise.mechanics, rules.mechanics);
@@ -316,7 +351,7 @@ export function evaluateFlag(exercise: ExerciseLike, rules: FlaggingRules): Flag
   }
 
   if (rules.cautionPatterns.length > 0) {
-    const hit = realPatterns(exercise).find((p) => rules.cautionPatterns.includes(p));
+    const hit = patternsUnder(exercise, rules.patternEdits).find((p) => rules.cautionPatterns.includes(p));
     if (hit) {
       return {
         flagged: true,
@@ -551,6 +586,8 @@ export function recoveryDrillsFor(pool: SubstitutionPool, allExercises: Exercise
     const e = byId.get(id);
     if (!e || listed.some((l) => l.e.id === e.id)) continue;
     if (isNeverOffered(pool, e)) continue;
+    // Named by a question this member marked painful: not in their warm-up.
+    if ((pool.leaveOutIds || []).includes(e.id)) continue;
     listed.push({ e, rx: prescriptionFor(e, pool.drillPrescriptions?.[String(id)]) });
   }
   const groupPick = new Map<string, number>();
@@ -597,6 +634,63 @@ export interface MovementCheck {
   patterns: string[];
   /** Library exercise shown as the picture when the athlete has no programme exercise for it. */
   cueExerciseId?: number | null;
+  /**
+   * Exercises this question covers whatever their tags say. They are treated
+   * as carrying the question's first pattern. A question made only of a list
+   * has one made-up pattern no exercise carries (PLANK_WORK, BRACING_DRILLS).
+   */
+  includeIds?: number[];
+  /** Exercises that carry one of the patterns but are NOT covered by this question. */
+  excludeIds?: number[];
+  /**
+   * The key of the question this one was split from. An assessment made before
+   * the split has an answer under the old key only; that answer is used.
+   */
+  was?: string;
+}
+
+/**
+ * Pattern names that belong to a question, not to the library: no exercise is
+ * tagged with them. The exercises come from the question's own list
+ * (bodyMapQuestionLists.ts).
+ */
+export const PLANK_WORK = 'Plank Work';
+export const BRACING_DRILLS = 'Bracing Drills';
+
+/** The per-exercise pattern changes that an area's questions ask for. */
+export function patternEditsFor(checks: MovementCheck[] | null | undefined): PatternEdits | undefined {
+  const add: Record<string, string[]> = {};
+  const remove: Record<string, string[]> = {};
+  const put = (into: Record<string, string[]>, id: number, patterns: string[]) => {
+    const list = into[String(id)] || (into[String(id)] = []);
+    for (const p of patterns) if (!list.includes(p)) list.push(p);
+  };
+  for (const c of checks || []) {
+    const own = (c.patterns || [])[0];
+    if (own) for (const id of c.includeIds || []) put(add, id, [own]);
+    for (const id of c.excludeIds || []) put(remove, id, c.patterns || []);
+  }
+  return Object.keys(add).length > 0 || Object.keys(remove).length > 0 ? { add, remove } : undefined;
+}
+
+/**
+ * Recovery exercises to leave out of this member's warm-up: the ones a question
+ * names in its own list, when the member marked that question painful. Only
+ * from the member's own answers, not at pain 9-10.
+ */
+export function leaveOutIdsFor(
+  checks: MovementCheck[] | null | undefined,
+  tiers: { stop: string[]; source?: 'responses' | 'ceiling' | 'outcome' },
+  recoveryIds: number[],
+): number[] {
+  if (tiers.source !== 'responses') return [];
+  const out: number[] = [];
+  for (const c of checks || []) {
+    if (!c.includeIds || c.includeIds.length === 0) continue;
+    if (!(c.patterns || []).every((p) => tiers.stop.includes(p))) continue;
+    for (const id of c.includeIds) if (recoveryIds.includes(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
 }
 
 /**
@@ -628,12 +722,15 @@ export function tiersFromAssessment(opts: {
     return { stop: allPatterns, easier: [], source: 'ceiling' };
   }
 
-  const answered = checks.filter((c) => responses[c.key]);
+  // A question split from an older one takes the older answer until the member reassesses.
+  const answerTo = (c: MovementCheck): MovementResponse | undefined =>
+    responses[c.key] ?? (c.was ? responses[c.was] : undefined);
+  const answered = checks.filter((c) => answerTo(c));
   if (answered.length > 0) {
     const stop = new Set<string>();
     const easier = new Set<string>();
     for (const c of checks) {
-      const r = responses[c.key];
+      const r = answerTo(c);
       const eff: MovementResponse | null =
         r === 'painful' ? 'painful'
         : r === 'manageable' ? 'manageable'
@@ -657,11 +754,16 @@ export function tiersFromAssessment(opts: {
 export function rulesForAssessment(
   outcome: any,
   tiers: { stop: string[]; easier: string[]; source?: 'responses' | 'ceiling' | 'outcome' },
+  checks?: MovementCheck[] | null,
 ): FlaggingRules {
   const base = rulesFromOutcome(outcome);
   if (tiers.source === 'outcome') return base;
+  const edits = patternEditsFor(checks);
   return {
     ...base,
+    // At pain 9-10 or with a warning sign everything is stopped, as before:
+    // the exercises a question leaves out (bikes, sleds) are stopped too.
+    patternEdits: edits && tiers.source === 'ceiling' ? { add: edits.add, remove: {} } : edits,
     movementPatterns: tiers.stop,
     cautionPatterns: tiers.easier,
     // The coach's refinements (barbell only, advanced only) belong to the

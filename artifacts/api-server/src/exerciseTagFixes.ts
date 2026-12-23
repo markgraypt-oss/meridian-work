@@ -93,6 +93,80 @@ export async function applyExerciseTagFixesOnce(): Promise<void> {
 }
 
 /**
+ * Crunches, leg raises and twists get the "Core Flexion" tag (Mark, 23 Dec
+ * 2026, claude/step3-question-changes-build-23dec.md).
+ *
+ * WHY. The lower back asks about "Crunches and leg raises" on its own, by that
+ * tag. Seven of these exercises had no movement tag at all, so no answer ever
+ * paused them (the plain Crunch among them). Ten were filed under "Core
+ * Anti-Extension" with the planks and dead bugs.
+ *
+ * Matched on id AND name. Only a tag the library already uses. Runs once.
+ */
+const CORE_FLEXION_FLAG = 'exercise_tags_core_flexion_v1';
+let coreFlexionRan = false;
+
+const CORE_FLEXION_ADD: Array<{ id: number; name: string }> = [
+  { id: 296, name: 'Crunch' },
+  { id: 78, name: 'Band Crunch' },
+  { id: 295, name: 'Cross-Body Crunch' },
+  { id: 577, name: 'Medicine Ball Crunch' },
+  { id: 1377, name: 'Cable Crunch' },
+  { id: 662, name: 'Russian Twists' },
+  { id: 873, name: 'Weighted Russian Twists' },
+];
+const CORE_FLEXION_FROM_ANTI_EXTENSION: Array<{ id: number; name: string }> = [
+  { id: 652, name: 'Reverse Crunch' },
+  { id: 649, name: 'Reverse Crunch On Bench' },
+  { id: 650, name: 'Reverse Crunch On Bench with Roller' },
+  { id: 651, name: 'Reverse Crunch With Roller' },
+  { id: 558, name: 'Leg Raise' },
+  { id: 802, name: 'Swiss Ball Leg Raise' },
+  { id: 403, name: 'Flutter Kicks' },
+  { id: 872, name: 'Weighted Flutter Kicks' },
+  { id: 495, name: 'Hollow Body Hold' },
+  { id: 496, name: 'Hollow Body Rocks' },
+];
+
+export async function applyCoreFlexionTagsOnce(): Promise<void> {
+  if (coreFlexionRan) return;
+  coreFlexionRan = true;
+  try {
+    await pool.query(`CREATE TABLE IF NOT EXISTS system_flags (key text PRIMARY KEY, created_at timestamp DEFAULT now())`);
+    const seen = await pool.query(`SELECT 1 FROM system_flags WHERE key = $1 LIMIT 1`, [CORE_FLEXION_FLAG]);
+    if ((seen.rowCount ?? 0) > 0) return;
+    let changed = 0;
+    const missed: string[] = [];
+    for (const f of CORE_FLEXION_ADD) {
+      const r = await pool.query(
+        `UPDATE exercise_library SET movement = array_append(COALESCE(movement, '{}'::text[]), 'Core Flexion'::text)
+          WHERE id = $1 AND name = $2 AND NOT ('Core Flexion' = ANY(COALESCE(movement, '{}'::text[])))`,
+        [f.id, f.name],
+      );
+      if ((r.rowCount ?? 0) > 0) changed++;
+      else missed.push(`${f.id} ${f.name}`);
+    }
+    for (const f of CORE_FLEXION_FROM_ANTI_EXTENSION) {
+      const r = await pool.query(
+        `UPDATE exercise_library SET movement = array_replace(movement, 'Core Anti-Extension'::text, 'Core Flexion'::text)
+          WHERE id = $1 AND name = $2 AND 'Core Anti-Extension' = ANY(movement) AND NOT ('Core Flexion' = ANY(movement))`,
+        [f.id, f.name],
+      );
+      if ((r.rowCount ?? 0) > 0) changed++;
+      else missed.push(`${f.id} ${f.name}`);
+    }
+    const total = CORE_FLEXION_ADD.length + CORE_FLEXION_FROM_ANTI_EXTENSION.length;
+    console.log(`[startup-migration] core flexion tags: ${changed} of ${total} updated${missed.length ? `; unchanged: ${missed.join(', ')}` : ''}`);
+    // Only flag it done when it found the exercises; otherwise try again next boot.
+    if (changed > 0) {
+      await pool.query(`INSERT INTO system_flags (key) VALUES ($1) ON CONFLICT (key) DO NOTHING`, [CORE_FLEXION_FLAG]);
+    }
+  } catch (e: any) {
+    console.error('[startup-migration] core flexion tags failed:', e?.message || e);
+  }
+}
+
+/**
  * One-time spelling fix in the exercise library: "Singe-Leg Calf Isometrics"
  * becomes "Single-Leg Calf Isometrics". The name shows to members in the calf
  * recovery block. Matched on id AND the misspelt name, so nothing else can be

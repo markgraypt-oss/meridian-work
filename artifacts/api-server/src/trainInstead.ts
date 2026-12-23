@@ -27,8 +27,16 @@
  *      exercise stands alone. Inside a superset or circuit the number of
  *      rounds stays as it is and only the reps change. Timed work stays timed.
  *
- * Jumping and running, calf raises, hip flexor drills and core work on a sore
- * lower back have no row: they are paused, as before.
+ * Jumping and running, calf raises and hip flexor drills have no row: they are
+ * paused, as before.
+ *
+ * LOWER BACK CORE WORK (23 Dec 2026, claude/step3-question-changes-build-23dec.md).
+ * The lower back asks about planks, dead bugs and bird dogs, crunches and leg
+ * raises, and carrying, each on its own. Mark: "i routinely have clients with
+ * back pain do dead bugs etc but a plank would hurt them." So a painful plank,
+ * crunch or carry goes to the Dead Bug, then the Half-Kneeling Pallof Press.
+ * When dead bugs and bird dogs are marked painful as well, both drop out and
+ * the exercise is paused. Dead bugs and bird dogs themselves have no row.
  *
  * BATCH 2 (17 Dec 2026): shoulder, neck, upper back, elbow, wrist and hand.
  * Mark's correction to the first draft: swapping by whole movement is too
@@ -77,7 +85,7 @@
  * exercises in the warm-up, so swapping to it would add nothing.
  */
 
-import { evaluateFlag, realPatterns, type ExerciseLike, type FlaggingRules, type SubstitutionPool } from "./programmeSubstitution";
+import { evaluateFlag, realPatterns, PLANK_WORK, type ExerciseLike, type FlaggingRules, type SubstitutionPool } from "./programmeSubstitution";
 
 /** Written to exercise_substitution_mappings.reduction_tier on a swap row made from these lists. */
 export const TRAIN_INSTEAD_MARK = 'train_instead';
@@ -139,6 +147,10 @@ const LISTS: Record<string, Record<string, number[]>> = {
     'Hip Hinge': [GLUTE_BRIDGE, LEG_CURL],
     'Squat': [SPLIT_SQUAT, LEG_EXTENSION],
     'Lunge': [LEG_EXTENSION, GLUTE_BRIDGE],
+    // A plank that is also a row or a press (a renegade row): no ladder, this list.
+    [PLANK_WORK]: [DEAD_BUG, PALLOF],
+    'Core Flexion': [DEAD_BUG, PALLOF],
+    'Carry': [DEAD_BUG, PALLOF],
   },
   hip: {
     'Squat': [GLUTE_BRIDGE, LEG_CURL],
@@ -188,6 +200,12 @@ interface Step {
   id: number;
   /** A gentler version of the painful movement itself. Rule 3 does not drop it. */
   same?: boolean;
+  /**
+   * A `same` step that rule 3 still applies to: the step is filed under a
+   * different question from the one it steps down from (a Dead Bug for a
+   * painful plank), so it goes when the member marks that question painful too.
+   */
+  unlessPainful?: boolean;
   /** Used in this step's place while the step's own exercise has no video or picture. */
   untilVideo?: number;
   /** Only when no earlier `same` step made it (the programme has no cable or machine). */
@@ -343,11 +361,18 @@ function stepThenList(squatList: Step[], lungeList: Step[], hinge: Step[]): Reco
   };
 }
 
-const LOWER_BACK_LADDERS = stepThenList(
-  [move(SPLIT_SQUAT, SPLIT), move(LEG_EXTENSION)],
-  [move(LEG_EXTENSION), move(GLUTE_BRIDGE, BRIDGE)],
-  [same(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL)],
-);
+const LOWER_BACK_LADDERS: Record<string, Ladder[]> = {
+  ...stepThenList(
+    [move(SPLIT_SQUAT, SPLIT), move(LEG_EXTENSION)],
+    [move(LEG_EXTENSION), move(GLUTE_BRIDGE, BRIDGE)],
+    [same(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL)],
+  ),
+  // Planks step down to the bracing a sore back usually tolerates (Mark, 23 Dec 2026).
+  [PLANK_WORK]: [{
+    when: ANY,
+    steps: [same(DEAD_BUG, { unlessPainful: true }), same(PALLOF, { unlessPainful: true })],
+  }],
+};
 const HIP_LADDERS = stepThenList(
   [move(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL)],
   [move(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL)],
@@ -471,7 +496,7 @@ function gentleIdsFor(area: string): Set<number> {
   for (const ladders of Object.values(LADDERS[area] || {})) {
     for (const ladder of ladders) {
       for (const st of ladder.steps) {
-        if (!st.same || st.fallback) continue;
+        if (!st.same || st.fallback || st.unlessPainful) continue;
         out.add(st.id);
         if (st.untilVideo != null) out.add(st.untilVideo);
         if (st.light != null) out.add(st.light);
@@ -593,7 +618,7 @@ export function trainInsteadSteps(opts: SwapQuery): SwapStep[] {
     if (st.light != null && (noWeight || !e || !hasKit(e, opts.programmeEquipment))) e = opts.byId.get(st.light) ?? e;
     if (!usable(e)) continue;
     if (out.some((o) => o.exercise.id === e!.id)) continue;
-    if (!st.same && !gentle.has(e.id) && evaluateFlag(e, opts.rules).tier === 'stop') continue;
+    if ((!st.same || st.unlessPainful) && !gentle.has(e.id) && evaluateFlag(e, opts.rules).tier === 'stop') continue;
     out.push({ exercise: e, sameMovement: !!st.same, ...(st.note ? { note: st.note } : {}) });
     if (st.same) sameSteps++;
   }

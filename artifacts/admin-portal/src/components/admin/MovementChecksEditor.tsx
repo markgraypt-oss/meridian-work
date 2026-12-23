@@ -23,6 +23,10 @@ type MovementCheck = {
   label: string;
   patterns: string[];
   cueExerciseId?: number | null;
+  // Set in code (bodyMapQuestionLists.ts), kept as they are when this screen saves.
+  includeIds?: number[];
+  excludeIds?: number[];
+  was?: string;
 };
 
 type LibraryExercise = {
@@ -57,6 +61,9 @@ export function MovementChecksEditor({ area }: { area: BodyMapArea }) {
       label: String(c.label || ""),
       patterns: Array.isArray(c.patterns) ? c.patterns.map(String) : [],
       cueExerciseId: c.cueExerciseId ?? null,
+      ...(Array.isArray(c.includeIds) ? { includeIds: c.includeIds } : {}),
+      ...(Array.isArray(c.excludeIds) ? { excludeIds: c.excludeIds } : {}),
+      ...(typeof c.was === "string" ? { was: c.was } : {}),
     })) : []);
     setDirty(false);
   }, [area.id, (area as any).movementChecks]);
@@ -198,6 +205,11 @@ export function MovementChecksEditor({ area }: { area: BodyMapArea }) {
                       ))}
                     </div>
                     {c.patterns.length === 0 && <p className="text-xs text-destructive mt-1">Pick at least one pattern or this question does nothing.</p>}
+                    {((c.includeIds?.length || 0) > 0 || (c.excludeIds?.length || 0) > 0) && (
+                      <p className="text-xs text-muted-foreground mt-1">
+                        This question also has its own list of exercises, set in code: {c.includeIds?.length || 0} added, {c.excludeIds?.length || 0} left out. The list is kept when you save.
+                      </p>
+                    )}
                   </div>
                 </div>
                 <Button variant="ghost" size="sm" onClick={() => remove(i)}><Trash2 className="h-4 w-4" /></Button>

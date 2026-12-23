@@ -16,13 +16,19 @@ import {
   type MovementCheck,
   type MovementResponse,
   realPatterns,
+  patternsUnder,
+  patternEditsFor,
+  leaveOutIdsFor,
   tiersFromAssessment,
   rulesForAssessment,
   poolFromOutcome,
   neverOfferFor,
+  PLANK_WORK,
+  BRACING_DRILLS,
   type FlaggingRules,
   type SubstitutionPool,
 } from "./programmeSubstitution";
+import { PLANK_IDS, BRACING_IDS, CARRY_IDS, NOT_IMPACT_IDS, IMPACT_EXTRA_IDS } from "./bodyMapQuestionLists";
 
 /** Asked before the movement questions. Any of these -> seek assessment, regardless of the number. */
 export const RED_FLAGS: Array<{ key: string; label: string }> = [
@@ -61,6 +67,14 @@ export const SHOULDER_CHECKS_V1: MovementCheck[] = [
  *
  * "Carrying" and "Calf raises" do nothing until the carry and calf raise
  * exercises carry those patterns — the library had neither tagged.
+ *
+ * STEP 3 (Mark, 23 Dec 2026, claude/step3-question-changes-build-23dec.md):
+ *   - The lower back's "Bracing and core work" is four questions: Planks,
+ *     Dead bugs and bird dogs, Crunches and leg raises, Carrying. A plank and
+ *     a dead bug share a tag, so the first two (and the lower back's Carrying)
+ *     name their exercises one by one (bodyMapQuestionLists.ts).
+ *   - "Jumping and running" is impact only: bikes, the rower, sleds and
+ *     upper-body throws are left out, treadmill sprints are added.
  */
 const Q = {
   overhead_push: { key: 'overhead_push', label: 'Pushing overhead', patterns: ['Vertical Push'], cueExerciseId: 767 },
@@ -72,11 +86,16 @@ const Q = {
   hinge:         { key: 'hinge', label: 'Hinging and deadlifting', patterns: ['Hip Hinge'], cueExerciseId: 187 },
   squat:         { key: 'squat', label: 'Squatting', patterns: ['Squat'], cueExerciseId: 345 },
   lunge:         { key: 'lunge', label: 'Lunging and stepping', patterns: ['Lunge'], cueExerciseId: 28 },
-  jump_run:      { key: 'jump_run', label: 'Jumping and running', patterns: ['Plyometrics', 'Cardio'], cueExerciseId: 243 },
-  sprint_jump:   { key: 'jump_run', label: 'Sprinting and jumping', patterns: ['Plyometrics', 'Cardio'], cueExerciseId: 243 },
+  jump_run:      { key: 'jump_run', label: 'Jumping and running', patterns: ['Plyometrics', 'Cardio'], cueExerciseId: 243, excludeIds: NOT_IMPACT_IDS, includeIds: IMPACT_EXTRA_IDS },
+  sprint_jump:   { key: 'jump_run', label: 'Sprinting and jumping', patterns: ['Plyometrics', 'Cardio'], cueExerciseId: 243, excludeIds: NOT_IMPACT_IDS, includeIds: IMPACT_EXTRA_IDS },
   arms:          { key: 'arms', label: 'Curls and tricep work', patterns: ['Elbow Flexion', 'Elbow Extension'], cueExerciseId: 894 },
   curls:         { key: 'curls', label: 'Curls', patterns: ['Elbow Flexion'], cueExerciseId: 894 },
-  core:          { key: 'core', label: 'Bracing and core work', patterns: ['Core Anti-Extension', 'Core Anti-Rotation', 'Core Anti-Lateral Flexion', 'Core Flexion'], cueExerciseId: 1203 },
+  // The lower back's four core questions. `was: 'core'`: an assessment made
+  // before the split answered one question, "Bracing and core work".
+  planks:        { key: 'planks', label: 'Planks', patterns: [PLANK_WORK], cueExerciseId: 1203, includeIds: PLANK_IDS, was: 'core' },
+  bracing:       { key: 'bracing', label: 'Dead bugs and bird dogs', patterns: [BRACING_DRILLS], cueExerciseId: 300, includeIds: BRACING_IDS, was: 'core' },
+  crunches:      { key: 'crunches', label: 'Crunches and leg raises', patterns: ['Core Flexion'], cueExerciseId: 296, was: 'core' },
+  back_carry:    { key: 'carry', label: 'Carrying', patterns: ['Carry'], cueExerciseId: 917, includeIds: CARRY_IDS, was: 'core' },
   hip_flex:      { key: 'hip_flex', label: 'Hip flexor drills', patterns: ['Hip Flexion'], cueExerciseId: 769 },
   leg_ext:       { key: 'leg_ext', label: 'Leg extensions', patterns: ['Knee Extension'], cueExerciseId: 1189 },
   leg_curl:      { key: 'leg_curl', label: 'Leg curls', patterns: ['Knee Flexion'], cueExerciseId: 99 },
@@ -90,7 +109,7 @@ export const AREA_CHECKS_V1: Record<string, MovementCheck[]> = {
   elbow:      [Q.push, Q.overhead_push, Q.pull, Q.overhead_pull, Q.arms],
   wrist_hand: [Q.push, Q.overhead_push, Q.grip_pull, Q.curls, Q.carry],
   upper_back: [Q.pull, Q.overhead_pull, Q.overhead_push, Q.push, Q.hinge],
-  lower_back: [Q.hinge, Q.squat, Q.lunge, Q.core, Q.jump_run],
+  lower_back: [Q.hinge, Q.squat, Q.lunge, Q.planks, Q.bracing, Q.crunches, Q.back_carry, Q.jump_run],
   hip:        [Q.squat, Q.hinge, Q.lunge, Q.jump_run, Q.hip_flex],
   quadriceps: [Q.squat, Q.lunge, Q.jump_run, Q.leg_ext],
   hamstrings: [Q.hinge, Q.leg_curl, Q.lunge, Q.sprint_jump],
@@ -125,16 +144,82 @@ export async function seedShoulderMovementChecksOnce(): Promise<void> {
   }
 }
 
+const STEP3_FLAG = 'movement_checks_step3_questions_v1';
+let step3Ran = false;
+
+/**
+ * One-time change to the questions already in the database (Mark, 23 Dec 2026).
+ * The seed above never touches an area that has questions, so the live ones
+ * are changed here:
+ *   - lower back: the question with key "core" is replaced, where it stands,
+ *     by Planks, Dead bugs and bird dogs, Crunches and leg raises, Carrying;
+ *   - every area: the question with key "jump_run" gets its two lists.
+ * Labels, pictures and order are otherwise left as the admin has them. Marked
+ * done once the lower back has the new questions.
+ */
+export async function applyStep3QuestionChangesOnce(): Promise<void> {
+  if (step3Ran) return;
+  step3Ran = true;
+  try {
+    await pool.query(`CREATE TABLE IF NOT EXISTS system_flags (key text PRIMARY KEY, created_at timestamp DEFAULT now())`);
+    const seen = await pool.query(`SELECT 1 FROM system_flags WHERE key = $1 LIMIT 1`, [STEP3_FLAG]);
+    if ((seen.rowCount ?? 0) > 0) return;
+    const areas = await pool.query(`SELECT id, name, movement_checks FROM body_map_areas WHERE movement_checks IS NOT NULL`);
+    let split = false;
+    let narrowed = 0;
+    for (const row of areas.rows) {
+      const before: any[] = Array.isArray(row.movement_checks) ? row.movement_checks : [];
+      let after: any[] = before.map((c) => (c && c.key === 'jump_run' && !Array.isArray(c.excludeIds)
+        ? { ...c, excludeIds: NOT_IMPACT_IDS, includeIds: IMPACT_EXTRA_IDS }
+        : c));
+      const jumpChanged = after.some((c, i) => c !== before[i]);
+      let didSplit = false;
+      if (row.name === 'lower_back') {
+        const at = after.findIndex((c) => c && c.key === 'core');
+        if (at >= 0) {
+          const have = new Set(after.map((c) => c?.key));
+          const fresh = [Q.planks, Q.bracing, Q.crunches, Q.back_carry].filter((c) => !have.has(c.key));
+          after = [...after.slice(0, at), ...fresh, ...after.slice(at + 1)];
+          didSplit = true;
+        }
+        if (didSplit || after.some((c) => c && c.key === 'planks')) split = true;
+      }
+      if (!jumpChanged && !didSplit) continue;
+      await pool.query(`UPDATE body_map_areas SET movement_checks = $1::jsonb WHERE id = $2`, [JSON.stringify(after), row.id]);
+      if (jumpChanged) narrowed++;
+    }
+    console.log(`[startup-migration] step 3 questions: lower back core question ${split ? 'split into four' : 'NOT found, left as it is'}; "Jumping and running" narrowed in ${narrowed} area(s)`);
+    if (split) {
+      await pool.query(`INSERT INTO system_flags (key) VALUES ($1) ON CONFLICT (key) DO NOTHING`, [STEP3_FLAG]);
+    }
+  } catch (e: any) {
+    console.error('[startup-migration] step 3 questions failed:', e?.message || e);
+  }
+}
+
+function idList(raw: any): number[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const ids = raw.map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  return ids.length > 0 ? ids : undefined;
+}
+
 function parseChecks(raw: any): MovementCheck[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((c) => c && typeof c.key === 'string' && Array.isArray(c.patterns) && c.patterns.length > 0)
-    .map((c) => ({
-      key: String(c.key),
-      label: String(c.label || c.key),
-      patterns: c.patterns.map(String),
-      cueExerciseId: c.cueExerciseId != null ? Number(c.cueExerciseId) : null,
-    }));
+    .map((c) => {
+      const includeIds = idList(c.includeIds);
+      const excludeIds = idList(c.excludeIds);
+      return {
+        key: String(c.key),
+        label: String(c.label || c.key),
+        patterns: c.patterns.map(String),
+        cueExerciseId: c.cueExerciseId != null ? Number(c.cueExerciseId) : null,
+        ...(includeIds ? { includeIds } : {}),
+        ...(excludeIds ? { excludeIds } : {}),
+        ...(typeof c.was === 'string' && c.was ? { was: c.was } : {}),
+      };
+    });
 }
 
 export async function getAreaChecks(areaName: string): Promise<{ areaId: number; checks: MovementCheck[] } | null> {
@@ -230,8 +315,13 @@ export async function resolveChecksForUser(areaName: string, userId: string | nu
     if (row.exercise_type === 'general') return false;
     return true;
   };
-  return area.checks.map((c) => {
-    const candidates = programmeRows.filter((row) => realPatterns({ id: row.id, name: row.name, movement: row.movement }).some((p) => c.patterns.includes(p)));
+  // The questions' own exercise lists count here too: the picture for "Planks"
+  // is a plank from their programme, not anything with a core tag.
+  const edits = patternEditsFor(area.checks);
+  return area.checks.map((full) => {
+    // The lists are the server's business; the app gets the question.
+    const { includeIds: _in, excludeIds: _out, was: _was, ...c } = full;
+    const candidates = programmeRows.filter((row) => patternsUnder({ id: row.id, name: row.name, movement: row.movement }, edits).some((p) => c.patterns.includes(p)));
     const own = candidates.find((row) => isTraining(row) && thumbOf(row))
       || candidates.find((row) => isTraining(row))
       || candidates.find((row) => thumbOf(row))
@@ -297,10 +387,16 @@ export async function assessmentContextFor(userId: string, outcomeId: number, ou
   }
 
   const tiers = tiersFromAssessment({ severity, redFlags, responses, checks, outcome });
+  const outcomePool = poolFromOutcome(outcome);
   return {
     severity, logId, bodyPart, side, redFlags, responses, checks, tiers,
-    rules: rulesForAssessment(outcome, tiers),
-    // The coach's "never for this area" exercises ride along with the pool.
-    pool: { ...poolFromOutcome(outcome), neverOffer: neverOfferFor(bodyPart) },
+    rules: rulesForAssessment(outcome, tiers, checks),
+    // The coach's "never for this area" exercises ride along with the pool,
+    // and so do the recovery exercises this member's answers rule out.
+    pool: {
+      ...outcomePool,
+      neverOffer: neverOfferFor(bodyPart),
+      leaveOutIds: leaveOutIdsFor(checks, tiers, outcomePool.substituteExerciseIds),
+    },
   };
 }

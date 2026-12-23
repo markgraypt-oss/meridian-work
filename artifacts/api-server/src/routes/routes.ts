@@ -9707,7 +9707,9 @@ Rules:
         ? await recoverySessionsFor({ areaName: ctx.bodyPart, rules, pool, allExercises: allExercises as any[] })
         : [];
       const recoveryIds = new Set<number>([
-        ...pool.substituteExerciseIds,
+        // Not the ones this member's answers leave out of the warm-up: those
+        // are not covered by the recovery work, so they can be swapped.
+        ...pool.substituteExerciseIds.filter((id) => !(pool.leaveOutIds || []).includes(id)),
         ...recoverySessions.flatMap((sn) => sn.map((d) => d.exerciseLibraryId)),
       ]);
 
@@ -10362,7 +10364,9 @@ Rules:
         ? await recoverySessionsFor({ areaName: ctx.bodyPart, rules, pool, allExercises: allExercises as any[] })
         : [];
       const recoveryIds = new Set<number>([
-        ...pool.substituteExerciseIds,
+        // Not the ones this member's answers leave out of the warm-up: those
+        // are not covered by the recovery work, so they can be swapped.
+        ...pool.substituteExerciseIds.filter((id) => !(pool.leaveOutIds || []).includes(id)),
         ...allRecoverySessions.flatMap((sn) => sn.map((d) => d.exerciseLibraryId)),
       ]);
       const listOptionCache = new Map<number, number[]>();

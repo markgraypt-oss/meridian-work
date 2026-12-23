@@ -94,9 +94,13 @@ if (Number.isNaN(port) || port <= 0) {
           // questions. Runs here, AFTER the self-heal, because it writes a
           // column the self-heal creates — on its first deploy it ran in
           // parallel, lost the race, and seeded nothing.
-          import("./bodyMapChecks").then(({ seedShoulderMovementChecksOnce }) =>
-            seedShoulderMovementChecksOnce(),
-          ).catch((e: any) => logger.error({ e }, "[startup-migration] shoulder movement checks seed failed"));
+          // Then step 3's changes to the questions already there (the lower
+          // back's core question split in four, "Jumping and running" narrowed
+          // to impact). After the seed, so a new database is seeded first.
+          import("./bodyMapChecks").then(async ({ seedShoulderMovementChecksOnce, applyStep3QuestionChangesOnce }) => {
+            await seedShoulderMovementChecksOnce();
+            await applyStep3QuestionChangesOnce();
+          }).catch((e: any) => logger.error({ e }, "[startup-migration] movement checks seed or step 3 questions failed"));
           // Pain-Free Lower Back programmes: the McGill exercises move to his own
           // method (short holds, descending sets). Once per database.
           import("./lowerBackMcGill").then(({ applyLowerBackMcGillHoldsOnce }) =>
@@ -108,6 +112,11 @@ if (Number.isNaN(port) || port <= 0) {
           import("./exerciseTagFixes").then(({ applyExerciseTagFixesOnce }) =>
             applyExerciseTagFixesOnce(),
           ).catch((e: any) => logger.error({ e }, "[startup-migration] exercise movement tags failed"));
+          // Exercise library: crunches, leg raises and twists get "Core Flexion",
+          // the tag the lower back's "Crunches and leg raises" question reads. Once per database.
+          import("./exerciseTagFixes").then(({ applyCoreFlexionTagsOnce }) =>
+            applyCoreFlexionTagsOnce(),
+          ).catch((e: any) => logger.error({ e }, "[startup-migration] core flexion tags failed"));
           // Exercise library spelling: "Singe-Leg Calf Isometrics" -> "Single-Leg". Once per database.
           import("./exerciseTagFixes").then(({ fixSingleLegCalfIsometricsNameOnce }) =>
             fixSingleLegCalfIsometricsNameOnce(),

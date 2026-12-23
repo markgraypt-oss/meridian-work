@@ -65,6 +65,16 @@
  * bible's hinge ladder. No loaded deadlift step for a sore back, no hip
  * thrust and no leg press: the doc says why. After the step each ladder ends
  * with what the flat list gave.
+ *
+ * BATCH 1 REWORK, QUADRICEPS, HAMSTRINGS, CALF, ANKLE AND FOOT (23 Dec 2026,
+ * claude/train-this-instead-batch1-rework-quads-hamstrings-calf-ankle-23dec.md).
+ * The same shape. Squats step down to a box squat. Lunges step down to a split
+ * squat, except for a sore thigh, where the reverse lunge comes first (less
+ * quad force than a forward lunge). For a sore ankle a single-leg RDL steps
+ * down to a two-leg RDL (two legs before one), then the glute bridge. For a
+ * sore hamstring a deadlift or RDL steps down to the Dumbbell Glute Bridge:
+ * the bodyweight Glute Bridge is already one of the hamstring recovery
+ * exercises in the warm-up, so swapping to it would add nothing.
  */
 
 import { evaluateFlag, realPatterns, type ExerciseLike, type FlaggingRules, type SubstitutionPool } from "./programmeSubstitution";
@@ -293,17 +303,38 @@ const BOX_SQUAT_STEP = same(GOBLET_BOX_SQUAT, { light: BW_BOX_SQUAT, note: COMFO
 const BRIDGE = { light: BW_GLUTE_BRIDGE };
 const SPLIT = { light: BW_SPLIT_SQUAT, note: COMFORT };
 
-/** A box squat, then the flat list. A box squat already: the flat list. Same shape for lunges and the split squat. */
+/** A box squat, then the flat list. A box squat already: the flat list. */
+function boxSquatThenList(list: Step[]): Ladder[] {
+  return [
+    { when: BOX_SQUAT, steps: list },
+    { when: FREE_SQUAT, not: NOT_A_FREE_SQUAT, steps: [BOX_SQUAT_STEP, ...list] },
+  ];
+}
+
+/** A split squat, then the flat list. A plain split squat already: the flat list. */
+function splitSquatThenList(list: Step[]): Ladder[] {
+  return [
+    { when: PLAIN_SPLIT_SQUAT, not: NOT_A_PLAIN_SPLIT_SQUAT, steps: list },
+    { when: LUNGE_OR_STEP, not: NOT_A_LUNGE, steps: [same(SPLIT_SQUAT, SPLIT), ...list] },
+  ];
+}
+
+/** A reverse lunge, then a split squat, then the flat list (the knee's lunge ladder). */
+function reverseLungeThenSplitSquat(list: Step[]): Ladder[] {
+  return [
+    { when: PLAIN_SPLIT_SQUAT, not: NOT_A_PLAIN_SPLIT_SQUAT, steps: list },
+    { when: /reverse lunge/i, not: /deficit/i, steps: [same(SPLIT_SQUAT, SPLIT), ...list] },
+    {
+      when: LUNGE_OR_STEP, not: NOT_A_LUNGE,
+      steps: [same(REVERSE_LUNGE, { light: BW_REVERSE_LUNGE, note: COMFORT }), same(SPLIT_SQUAT, SPLIT), ...list],
+    },
+  ];
+}
+
 function stepThenList(squatList: Step[], lungeList: Step[], hinge: Step[]): Record<string, Ladder[]> {
   return {
-    'Squat': [
-      { when: BOX_SQUAT, steps: squatList },
-      { when: FREE_SQUAT, not: NOT_A_FREE_SQUAT, steps: [BOX_SQUAT_STEP, ...squatList] },
-    ],
-    'Lunge': [
-      { when: PLAIN_SPLIT_SQUAT, not: NOT_A_PLAIN_SPLIT_SQUAT, steps: lungeList },
-      { when: LUNGE_OR_STEP, not: NOT_A_LUNGE, steps: [same(SPLIT_SQUAT, SPLIT), ...lungeList] },
-    ],
+    'Squat': boxSquatThenList(squatList),
+    'Lunge': splitSquatThenList(lungeList),
     'Hip Hinge': [{ when: DEADLIFT_OR_RDL, steps: hinge }],
   };
 }
@@ -319,11 +350,46 @@ const HIP_LADDERS = stepThenList(
   [same(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL), move(LEG_EXTENSION)],
 );
 
+// ── Quadriceps, hamstrings, calf, ankle and foot (batch 1 rework) ────────────
+
+const QUADRICEPS_LADDERS: Record<string, Ladder[]> = {
+  'Squat': boxSquatThenList([move(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL)]),
+  'Lunge': reverseLungeThenSplitSquat([move(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL)]),
+};
+
+// No bodyweight version of the bridge here: Glute Bridge (451) is a hamstring
+// recovery exercise, so the warm-up already has it.
+const HAMSTRING_LADDERS: Record<string, Ladder[]> = {
+  'Hip Hinge': [{ when: DEADLIFT_OR_RDL, steps: [same(GLUTE_BRIDGE), move(LEG_EXTENSION), move(HIP_ABDUCTION)] }],
+  'Lunge': splitSquatThenList([move(LEG_EXTENSION), move(HIP_ABDUCTION)]),
+};
+
+const CALF_LADDERS: Record<string, Ladder[]> = {
+  'Squat': boxSquatThenList([move(LEG_EXTENSION), move(HIP_ABDUCTION)]),
+  'Lunge': splitSquatThenList([move(LEG_EXTENSION), move(HIP_ABDUCTION)]),
+};
+
+/** Balancing on a sore ankle is the hard part: two legs before one. */
+const SINGLE_LEG_HINGE = /single[\s-]?leg.*(\brdl\b|romanian|deadlift)|(\brdl\b|romanian|deadlift).*single[\s-]?leg/i;
+const ANKLE_HINGE_LIST: Step[] = [same(GLUTE_BRIDGE, BRIDGE), move(LEG_CURL), move(HIP_ABDUCTION)];
+const ANKLE_LADDERS: Record<string, Ladder[]> = {
+  'Squat': boxSquatThenList([move(LEG_EXTENSION), move(LEG_CURL)]),
+  'Lunge': splitSquatThenList([move(LEG_EXTENSION), move(LEG_CURL)]),
+  'Hip Hinge': [
+    { when: SINGLE_LEG_HINGE, steps: [same(DB_RDL, { light: BANDED_RDL }), ...ANKLE_HINGE_LIST] },
+    { when: DEADLIFT_OR_RDL, steps: ANKLE_HINGE_LIST },
+  ],
+};
+
 /** Body area -> the paused exercise's movement -> ladders (the first whose `when` fits is used). */
 const LADDERS: Record<string, Record<string, Ladder[]>> = {
   knee: KNEE_LADDERS,
   lower_back: LOWER_BACK_LADDERS,
   hip: HIP_LADDERS,
+  quadriceps: QUADRICEPS_LADDERS,
+  hamstrings: HAMSTRING_LADDERS,
+  calf: CALF_LADDERS,
+  ankle_foot: ANKLE_LADDERS,
   shoulder: {
     'Vertical Push': [{
       when: OVERHEAD_PRESS, not: NOT_A_PRESS, gentleAlready: named(/landmine|half-kneeling/i),

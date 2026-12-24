@@ -25,6 +25,10 @@
  *
  * One exercise gets one answer: when the same exercise is at different stages
  * in different workouts, the lowest target is used for all of them.
+ *
+ * Outside the main work (warm-up, cool-down) there is no stage 2 and no stage
+ * 3: a paused warm-up exercise comes straight back in full once its movement
+ * is sore but manageable or fine.
  */
 import { pool as pg } from "./db";
 import { evaluateFlag, poolFromOutcome, leaveOutIdsFor, type ExerciseLike, type FlaggingRules, type MovementCheck, type SubstitutionPool } from "./programmeSubstitution";
@@ -217,7 +221,11 @@ export function planReturns(slots: ReturnSlot[], ctx: ReturnContext): Map<number
       out.set(slot.slotId, w);
       continue;
     }
-    const target = Math.min(w.target, lowest.get(slot.original.id) ?? w.target);
+    let target = Math.min(w.target, lowest.get(slot.original.id) ?? w.target);
+    // Warm-up and cool-down work is low load: it skips the fewer-sets stage and
+    // comes straight back in full (Mark, 24 Dec 2026). Three reps off a 1 x 10
+    // warm-up drill staged nothing.
+    if (!slot.inMain && target === 3 && w.stage < 3) target = 4;
     if (target <= w.stage) {
       w.decision = { kind: 'stay' };
       out.set(slot.slotId, w);
